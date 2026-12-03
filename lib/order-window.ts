@@ -1,16 +1,29 @@
-import type { CalcResult } from "@/lib/calc"
-import type { DoseOverrides } from "@/lib/dose-overrides"
-import { buildRegimenLines, type RenderLine } from "@/lib/regimen-render"
 import {
+  getBuFluMelHydrationRates,
+  getCordMelphalanSolventVolume,
+  getCordMmfDoseMg,
+  round,
+  type CalcResult,
+} from "@/lib/calc"
+import { getDose, type DoseOverrides } from "@/lib/dose-overrides"
+import { buildRegimenLines, type RenderLine } from "@/lib/regimen-render"
+import { BUEAM_ID } from "@/lib/regimens"
+import {
+  buildMelphalanHydrationTimes,
+  BUEAM_CYTARABINE_DAYS,
+  BUEAM_CYTARABINE_DURATION_MINUTES,
+  BUEAM_MELPHALAN_DAY,
+  BUEAM_MELPHALAN_DURATION_MINUTES,
+  BUFLUMEL_MELPHALAN_DAYS,
   getOrderMedsForDay,
   getCalculatedHydrationTimes,
   getFirstChemoDay,
-  getMesnaCarryoverMedIds,
+  getTacrolimusInfusionDisplay,
   hasChemoForDay,
   type OrderTimeOverrides,
   type OrderMedWithMeta,
 } from "@/lib/order-schedule"
-import { DEFAULT_SCHEDULE_SETTINGS, type ScheduleSettings } from "@/lib/schedule-settings"
+import { DEFAULT_SCHEDULE_SETTINGS, fromMinutes, toMinutes, type ScheduleSettings } from "@/lib/schedule-settings"
 
 /**
  * 오더창 = 레지멘 전문(기울임체) + 실제 처방 오더(정자 + 수행시간)
@@ -148,12 +161,15 @@ const SOURCE_LINE_ID_BY_MED_ID: Record<string, string> = {
   "levetiracetam-loading-ptcy": "levetiracetam",
   "levetiracetam-loading-500mg-ptcy": "levetiracetam",
   "levetiracetam-500mg-ptcy": "levetiracetam-maintenance-ptcy",
+  "levetiracetam-loading-500mg-buflumel": "levetiracetam-loading-buflumel",
   "granisetron-ptcy": "ae-ptcy-iv",
   "granisetron-ptcy-post": "ae-ptcy-post-iv",
   "aprepitant 125mg-ptcy-post": "ae-ptcy-post-iv",
   "aprepitant 80mg-ptcy-post": "ae-ptcy-post-po",
   "grasin-ptcy": "gcsf",
+  "grasin-bueam": "gcsf",
   "granisetron-batg": "ae-batg-iv",
+  "grasin-batg": "gcsf",
   "acetaminophen-atg": "atg-premed-1hr",
   "hydroxyzine-atg": "atg-premed-1hr",
   "chlorpheniramine-atg": "atg-premed-30min",
@@ -163,9 +179,11 @@ const SOURCE_LINE_ID_BY_MED_ID: Record<string, string> = {
   "mtx-d1": "mtx",
   "mtx-d3d6": "mtx",
   "hydration-high-thiobucy": "tbc-furosemide",
+  "hydration-low-thiobucy": "tbc-hyd15",
   "furosemide 10mg-thiobucy": "tbc-furosemide",
   "urine-output-thiobucy": "tbc-furosemide",
   "hydration-high-ptcy": "ptcy-furosemide",
+  "hydration-low-ptcy": "ptcy-hyd15",
   "furosemide 10mg-ptcy": "ptcy-furosemide",
   "urine-output-ptcy": "ptcy-furosemide",
   "cyclosporine-ptcy": "csa",
@@ -189,6 +207,12 @@ const SOURCE_LINE_ID_BY_MED_ID: Record<string, string> = {
   "furosemide 10mg-bumel": "bumel-furosemide",
   "urine-output-bumel": "bumel-furosemide",
   "ivig-bumel": "bumel-ivig",
+  "grasin-bumel": "gcsf",
+  "levetiracetam-loading-500mg-bueam": "levetiracetam-loading-bueam",
+  "etoposide-bueam": "cytarabine-bueam",
+  "hydration-high-bueam": "furosemide 10mg-bueam",
+  "hydration-low-bueam": "furosemide 10mg-bueam",
+  "urine-output-bueam": "furosemide 10mg-bueam",
   tbi: "tbi",
   "tbi-acetaminophen": "tbi-premed-acetaminophen",
   "tbi-diazepam": "tbi-premed-diazepam",
@@ -214,6 +238,23 @@ const SOURCE_LINE_ID_BY_MED_ID: Record<string, string> = {
   "grasin-tbi-cy": "tbi-cy-gcsf",
   "letermovir-tbi-cy": "tbi-cy-cmv-letermovir",
   "acyclovir-tbi-cy": "tbi-cy-acyclovir",
+  "granisetron-iv-d6-tbi-flu-cy-cord": "antiemetic-d6-tbi-flu-cy-cord",
+  "aprepitant 125mg-tbi-flu-cy-cord": "antiemetic-d6-tbi-flu-cy-cord",
+  "dexamethasone 12mg-tbi-flu-cy-cord": "antiemetic-d6-tbi-flu-cy-cord",
+  "aprepitant 80mg-tbi-flu-cy-cord": "antiemetic-d5d4-tbi-flu-cy-cord",
+  "granisetron-iv-d3d2-tbi-flu-cy-cord": "antiemetic-d3d2-tbi-flu-cy-cord",
+  "granisetron-iv-d1-tbi-flu-cy-cord": "antiemetic-d1-tbi-flu-cy-cord",
+  "furosemide 10mg-tbi-flu-cy-cord": "furosemide-tbi-flu-cy-cord",
+  "tbi-diazepam-prn-tbi-flu-cy-cord": "tbi-send-patient-tbi-flu-cy-cord",
+  "bmt-monitoring-seoul-tbi-flu-cy-cord": "stemcell-cord-tbi-flu-cy-cord",
+  "bmt-monitoring-donga-tbi-flu-cy-cord": "stemcell-cord-tbi-flu-cy-cord",
+  "stemcell-cord-products-tbi-flu-cy-cord": "stemcell-cord-tbi-flu-cy-cord",
+  "stemcell-water-irrigation-tbi-flu-cy-cord": "stemcell-cord-tbi-flu-cy-cord",
+  "grasin-tbi-flu-cy-cord": "gcsf-tbi-flu-cy-cord",
+  "bmt-monitoring-seoul-buflumel": "stemcell-cord-buflumel",
+  "bmt-monitoring-donga-buflumel": "stemcell-cord-buflumel",
+  "stemcell-cord-products-buflumel": "stemcell-cord-buflumel",
+  "stemcell-water-irrigation-buflumel": "stemcell-cord-buflumel",
   "fludarabine-fc": "fc-fludarabine",
   "cyclophosphamide-fc": "fc-cyclophosphamide",
   "tmp-smx-fc": "fc-tmp-smx",
@@ -222,6 +263,7 @@ const SOURCE_LINE_ID_BY_MED_ID: Record<string, string> = {
   "granisetron-iv-fc": "fc-antiemetic-iv",
   "granisetron-po-fc": "fc-antiemetic-po",
   "kymirah-cell-infusion-fc": "fc-cell-infusion",
+  "stemcell-water-irrigation-fc": "fc-cell-infusion",
   "chlorpheniramine-cell-infusion-fc": "fc-cell-antihistamine",
   "tacenol-cell-infusion-fc": "fc-cell-acetaminophen",
 }
@@ -331,19 +373,62 @@ function cyclophosphamideTimeNote(
 interface SolventDoseDisplay {
   text: string
   calculated: boolean
+  note?: string
+}
+
+function getCordMelphalanSolventDose(doseMg: number): SolventDoseDisplay | undefined {
+  const volumeMl = getCordMelphalanSolventVolume(doseMg)
+  if (volumeMl == null) return undefined
+
+  const maxConcentration = 0.45
+  return {
+    text: `${volumeMl} mL`,
+    calculated: true,
+    note: doseMg > volumeMl * maxConcentration
+      ? `용량 ÷ NS 부피가 레지멘 농도 기준(${maxConcentration} mg/mL 이하)을 초과합니다.`
+      : undefined,
+  }
+}
+
+function getBuEamMelphalanSolventDose(doseMg: number): SolventDoseDisplay {
+  const volumeMl = 500
+  const maxConcentration = 0.45
+  const needsConfirmation = !Number.isFinite(doseMg) || doseMg <= 0 || doseMg / volumeMl > maxConcentration
+  return { text: needsConfirmation ? "확인 필요" : `${volumeMl} mL`, calculated: false }
+}
+
+function getCordMmfOrderDisplay(doseMg: number): Pick<OrderMedWithMeta, "name" | "detail" | "firstDoseDetail"> {
+  let strengthMg = 500
+  let tabletCount = 1
+  if (doseMg > 850) {
+    tabletCount = 2
+  } else if (doseMg > 600) {
+    strengthMg = 250
+    tabletCount = 3
+  }
+
+  const quantity = `${tabletCount} tab [P.O]`
+  return {
+    name: `Myrept ${strengthMg}mg tab(Mycophenolate mofetil)`,
+    detail: `${quantity} q12h wo`,
+    firstDoseDetail: `${quantity} daily -1`,
+  }
+}
+
+function extractCalculatedSolventDose(line?: RenderLine): SolventDoseDisplay | undefined {
+  const red = (line?.segments ?? [])
+    .filter((segment) => segment.red)
+    .map((segment) => segment.text)
+    .join(" ")
+  const hit = red.match(/[\d,]+(?:\.\d+)?\s*(mL|ml|cc)/)
+  return hit ? { text: hit[0], calculated: true } : undefined
 }
 
 /** 항암제 라인 및 바로 아래 용매 라인에서 용매량과 계산값 여부를 함께 추출 */
 function extractSolventDose(lines: RenderLine[], idx: number): SolventDoseDisplay | undefined {
   for (let i = idx; i <= idx + 3 && i < lines.length; i++) {
-    const line = lines[i]
-    if (!line) continue
-    const red = (line.segments ?? [])
-      .filter((s) => s.red)
-      .map((s) => s.text)
-      .join(" ")
-    const hit = red.match(/[\d,]+(?:\.\d+)?\s*(mL|ml|cc)/)
-    if (hit) return { text: hit[0], calculated: true }
+    const calculated = extractCalculatedSolventDose(lines[i])
+    if (calculated) return calculated
   }
 
   // 고정 용매량은 표시하되 계산값이 아니므로 정상 글자색을 사용한다.
@@ -388,13 +473,40 @@ function anchorIndex(medId: string, lines: RenderLine[]): number {
   return -1
 }
 
-/** 실제 Mesna 오더가 끝난 다음 날, 원문 Mesna 줄에 전일서명 시간만 표시한다. */
-function addMesnaCarryoverTimes(lines: RenderLine[], medIds: string[]): RenderLine[] {
-  if (medIds.length === 0) return lines
-  const indices = new Set(medIds.map((medId) => anchorIndex(medId, lines)).filter((idx) => idx >= 0))
-  if (indices.size === 0) return lines
-  return lines.map((line, index) =>
-    indices.has(index) ? { ...line, orderTimes: ["05:00(전일서명)"] } : line,
+interface MesnaCarryover {
+  medId: string
+  times: string[]
+}
+
+/** 전날 자정을 넘긴 Mesna 시간을 앵커된 원문 Mesna 줄에 전일서명으로 표시한다. */
+function addMesnaCarryoverTimes(lines: RenderLine[], carryovers: MesnaCarryover[]): RenderLine[] {
+  if (carryovers.length === 0) return lines
+
+  const timesByIndex = new Map<number, string[]>()
+  for (const carryover of carryovers) {
+    const index = anchorIndex(carryover.medId, lines)
+    if (index < 0) continue
+    timesByIndex.set(index, [...(timesByIndex.get(index) ?? []), ...carryover.times])
+  }
+  if (timesByIndex.size === 0) return lines
+
+  return lines.map((line, index) => {
+    const carryoverTimes = timesByIndex.get(index)
+    return carryoverTimes
+      ? { ...line, orderTimes: [...(line.orderTimes ?? []), ...carryoverTimes] }
+      : line
+  })
+}
+
+function addBuEamEtoposideCarryoverTime(
+  lines: RenderLine[],
+  carryoverTime: string | undefined,
+): RenderLine[] {
+  if (!carryoverTime) return lines
+  return lines.map((line) =>
+    line.id === "etoposide-bueam"
+      ? { ...line, orderTimes: [...(line.orderTimes ?? []), carryoverTime] }
+      : line,
   )
 }
 
@@ -426,6 +538,176 @@ export interface OrderWindow {
   firstChemoDay: number | null
 }
 
+function getMesnaCarryovers(input: OrderWindowInput): MesnaCarryover[] {
+  if (!input.regimenId) return []
+  const firstChemoDay = getFirstChemoDay(input.regimenId)
+  if (firstChemoDay == null) return []
+
+  const previousDay = input.day - 1
+  const previousMeds = getOrderMedsForDay(
+    input.regimenId,
+    previousDay,
+    effectiveSettings(input.settings, previousDay, firstChemoDay),
+    input.days,
+    input.settings,
+    input.timeOverrides,
+  )
+
+  return previousMeds.flatMap((med) => {
+    if (med.scheduleKind !== "mesna") return []
+    const displayedTimes =
+      input.timeOverrides?.[`${previousDay}:${med.id}`] ?? med.defaultTimes
+    const carryoverTimes = displayedTimes.flatMap((time) => {
+      const match = /^((?:[01]\d|2[0-3]):[0-5]\d)\((?:익일|전일서명)\)$/.exec(time)
+      return match ? [`${match[1]}(전일서명)`] : []
+    })
+    return carryoverTimes.length > 0 ? [{ medId: med.id, times: carryoverTimes }] : []
+  })
+}
+
+function getCordHydrationTimes(input: OrderWindowInput): string[] {
+  const { regimenId, day, days, calc, settings, timeOverrides } = input
+  const firstChemoDay = getFirstChemoDay(regimenId)
+  if (firstChemoDay == null) return []
+
+  const melphalanStarts = BUFLUMEL_MELPHALAN_DAYS.flatMap((melphalanDay) => {
+    const meds = getOrderMedsForDay(regimenId, melphalanDay, settings, days, settings, timeOverrides)
+    const time = meds.find((med) => med.id === "melphalan-buflumel")?.defaultTimes[0]
+    const minute = time == null ? NaN : toMinutes(time)
+    return Number.isFinite(minute) ? [{ day: melphalanDay, minute }] : []
+  })
+  const lastMelphalanDay = Math.max(...BUFLUMEL_MELPHALAN_DAYS)
+
+  return buildMelphalanHydrationTimes(day, melphalanStarts, {
+    activeStartDay: firstChemoDay,
+    activeEndDay: lastMelphalanDay + 1,
+    baselineEndDay: lastMelphalanDay,
+    ...getBuFluMelHydrationRates(calc.bsa),
+    fourHourBoostMaxRateCcHr: 255,
+    roundWindowToHour: false,
+    useCalculatedBaselineTimes: true,
+    reviewDay: null,
+  })
+}
+
+const MINUTES_PER_DAY = 24 * 60
+const BUEAM_EYE_DROP_TIMES = ["07:00", "11:00", "17:00", "22:00"].map(toMinutes)
+
+function getBuEamFirstDayHydrationStart(settings: ScheduleSettings): number | undefined {
+  if (settings.consentReceived !== false) return undefined
+  if (settings.noConsentStart === "13:00" || settings.noConsentStart === "13:30") {
+    return toMinutes("11:00")
+  }
+  if (settings.noConsentStart === "16:30" || settings.noConsentStart === "17:30") {
+    return toMinutes("13:00")
+  }
+  return toMinutes("17:00")
+}
+
+function getBuEamFirstDayHydrationTimes(rateCcHr: number, startMinute: number): string[] {
+  const regularTimes = getCalculatedHydrationTimes(rateCcHr, 0, 0)
+  if (regularTimes.length < 2) return [fromMinutes(startMinute)]
+
+  const intervalMinutes = toMinutes(regularTimes[1]!) - toMinutes(regularTimes[0]!)
+  const result: string[] = []
+  for (let minute = startMinute; minute < MINUTES_PER_DAY; minute += intervalMinutes) {
+    result.push(fromMinutes(minute))
+  }
+  return result
+}
+
+/** 실제 항암 시작 시각을 D0 자정 기준 분 단위로 읽는다. */
+function getBuEamInfusionStarts(input: OrderWindowInput, medId: string, infusionDays: readonly number[]): number[] {
+  const { days, settings, timeOverrides } = input
+  const firstChemoDay = getFirstChemoDay(BUEAM_ID)
+  if (firstChemoDay == null) return []
+
+  return infusionDays.flatMap((day) => {
+    const meds = getOrderMedsForDay(BUEAM_ID, day, effectiveSettings(settings, day, firstChemoDay), days, settings, timeOverrides)
+    const times = meds.find((med) => med.id === medId)?.defaultTimes ?? []
+    return times.flatMap((time) => {
+      const match = /^((?:[01]\d|2[0-3]):[0-5]\d)(?:\((익일|전일)\))?$/.exec(time)
+      if (!match) return []
+      const [, clock, dayMarker] = match
+      const dayOffset = dayMarker === "익일" ? 1 : dayMarker === "전일" ? -1 : 0
+      return [(day + dayOffset) * MINUTES_PER_DAY + toMinutes(clock)]
+    })
+  })
+}
+
+/** 시작은 가장 가까운 표준 점안시간을, 종료는 기존 ±2시간 범위를 사용한다. */
+function getBuEamEyeDropBoundary(target: number, flexibleStart = false): number {
+  const targetDay = Math.floor(target / MINUTES_PER_DAY)
+  const tolerance = 2 * 60
+  let closest: number | undefined
+  for (const day of [targetDay - 1, targetDay, targetDay + 1]) {
+    for (const time of BUEAM_EYE_DROP_TIMES) {
+      const candidate = day * MINUTES_PER_DAY + time
+      const distance = Math.abs(candidate - target)
+      if (
+        (flexibleStart || distance <= tolerance) &&
+        (closest == null || distance < Math.abs(closest - target))
+      ) {
+        closest = candidate
+      }
+    }
+  }
+  return closest ?? target
+}
+
+function getBuEamFluorometholoneTimes(input: OrderWindowInput): string[] {
+  const starts = getBuEamInfusionStarts(input, "cytarabine-bueam", BUEAM_CYTARABINE_DAYS)
+  if (starts.length === 0) return []
+
+  const first = getBuEamEyeDropBoundary(Math.min(...starts) - 12 * 60, true)
+  const last = getBuEamEyeDropBoundary(Math.max(...starts) + BUEAM_CYTARABINE_DURATION_MINUTES + MINUTES_PER_DAY)
+  const dayStart = input.day * MINUTES_PER_DAY
+  const dayEnd = dayStart + MINUTES_PER_DAY
+
+  const scheduled = BUEAM_EYE_DROP_TIMES.map((time) => dayStart + time)
+    .filter((time) => time >= first && time <= last)
+
+  // 표준 시각을 쓸 수 없는 첫날과 마지막 날에도 하루에 네 번까지 표시한다.
+  if (first >= dayStart && first < dayEnd && !scheduled.includes(first)) {
+    if (scheduled.length === BUEAM_EYE_DROP_TIMES.length) scheduled.shift()
+    scheduled.unshift(first)
+  }
+  if (last >= dayStart && last < dayEnd && !scheduled.includes(last)) {
+    if (scheduled.length === BUEAM_EYE_DROP_TIMES.length) scheduled.pop()
+    scheduled.push(last)
+  }
+  if (input.day === -5 && scheduled.length === 0) return ["14:00(제공)"]
+  return scheduled.map(fromMinutes)
+}
+
+function getBuEamTransplantTime(input: OrderWindowInput): string | undefined {
+  const starts = getBuEamInfusionStarts(input, "melphalan-bueam", [BUEAM_MELPHALAN_DAY])
+  if (starts.length === 0) return undefined
+  const earliest = Math.max(...starts) + BUEAM_MELPHALAN_DURATION_MINUTES + 2 * MINUTES_PER_DAY
+  const result = Math.max(14 * 60, earliest)
+  return `${fromMinutes(result)}${result >= MINUTES_PER_DAY ? "(익일)" : ""}`
+}
+
+function getBuEamEtoposideCarryoverTime(input: OrderWindowInput): string | undefined {
+  if (input.regimenId !== BUEAM_ID) return undefined
+  const firstChemoDay = getFirstChemoDay(BUEAM_ID)
+  if (firstChemoDay == null) return undefined
+
+  const previousDay = input.day - 1
+  const previousMeds = getOrderMedsForDay(
+    BUEAM_ID,
+    previousDay,
+    effectiveSettings(input.settings, previousDay, firstChemoDay),
+    input.days,
+    input.settings,
+    input.timeOverrides,
+  )
+  const previousTimes = previousMeds.find((med) => med.id === "etoposide-bueam")?.defaultTimes ?? []
+  const carryover = previousTimes.find((time) => time.endsWith("(익일)"))
+  const clock = carryover?.match(/^((?:[01]\d|2[0-3]):[0-5]\d)\(익일\)$/)?.[1]
+  return clock ? `${clock}(전일서명)` : undefined
+}
+
 export function buildOrderWindow(input: OrderWindowInput): OrderWindow {
   const { regimenId, day, days, calc, doseOverrides, settings, timeOverrides = {} } = input
   const firstChemoDay = getFirstChemoDay(regimenId)
@@ -433,13 +715,16 @@ export function buildOrderWindow(input: OrderWindowInput): OrderWindow {
   const hasChemo = hasChemoForDay(regimenId, day)
   const eff = effectiveSettings(settings, day, firstChemoDay ?? day)
 
-  const sourceLines = addMesnaCarryoverTimes(
-    addOrderOnlyLines(
-      regimenId,
-      day,
-      buildRegimenLines(regimenId, calc, doseOverrides, settings.donorType),
+  const sourceLines = addBuEamEtoposideCarryoverTime(
+    addMesnaCarryoverTimes(
+      addOrderOnlyLines(
+        regimenId,
+        day,
+        buildRegimenLines(regimenId, calc, doseOverrides, settings.donorType),
+      ),
+      getMesnaCarryovers(input),
     ),
-    getMesnaCarryoverMedIds(regimenId, day, settings.donorType),
+    getBuEamEtoposideCarryoverTime(input),
   )
   const lines = sourceLines.map(sanitizeLine)
   const rawMeds = getOrderMedsForDay(
@@ -450,41 +735,93 @@ export function buildOrderWindow(input: OrderWindowInput): OrderWindow {
     settings,
     timeOverrides,
   )
+  const cordHydrationTimes = rawMeds.some((med) => med.id === "hydration-buflumel")
+    ? getCordHydrationTimes(input)
+    : []
+  const buEamEyeDropTimes = rawMeds.some((med) => med.id === "fluorometholone-bueam")
+    ? getBuEamFluorometholoneTimes(input)
+    : []
+  const buEamTransplantTime = rawMeds.some((med) => med.id === "stemcell-auto-bueam")
+    ? getBuEamTransplantTime(input)
+    : undefined
+  const lateStartFirstDayHydrationStart =
+    (regimenId === BUEAM_ID || regimenId === "bumel") && day === firstChemoDay
+      ? getBuEamFirstDayHydrationStart(settings)
+      : undefined
+  const scheduledMeds = rawMeds.filter(
+    (med) => (med.id !== "hydration-buflumel" || cordHydrationTimes.length > 0) &&
+      (med.id !== "fluorometholone-bueam" || buEamEyeDropTimes.length > 0),
+  )
 
   // 레지멘 라인에서 총 용량 추출 후 OrderMed에 주입
-  const meds = rawMeds.map((med) => {
+  const meds = scheduledMeds.map((med) => {
     const idx = calculationAnchorIndex(med.id, sourceLines)
     const line = idx >= 0 ? sourceLines[idx] : undefined
     const isCyclophosphamide = /Cyclophosphamide/i.test(med.name)
     const doseText =
       line &&
       med.id !== "acyclovir-tbi-cy" &&
+      med.id !== "acyclovir-tbi-flu-cy-cord" &&
       !med.id.startsWith("grasin-") &&
       !med.id.startsWith("mmf")
         ? extractDoseText(line, med.id)
         : undefined
-    const solventDose =
-      idx >= 0 && med.solvent && med.id !== "etoposide-bucyeto"
-        ? extractSolventDose(sourceLines, idx)
-        : undefined
+    const isCordMelphalan = med.id === "melphalan-buflumel"
+    const tacrolimusInfusion = med.id.startsWith("tacrolimus-") && regimenId && doseText
+      ? getTacrolimusInfusionDisplay(round(getDose(regimenId, "tacrolimus_mg_kg_day", doseOverrides) * calc.tbw, 2))
+      : undefined
+    let solventDose: SolventDoseDisplay | undefined
+    if (med.id === "busulfan-buflumel") {
+      solventDose = extractCalculatedSolventDose(sourceLines.find((line) => line.id === "busulfan-solvent-buflumel"))
+    } else if (isCordMelphalan) {
+      solventDose = getCordMelphalanSolventDose(getDose("buflumel", "melphalan_mg_m2", doseOverrides) * calc.bsa)
+    } else if (med.id === "melphalan-bueam") {
+      solventDose = getBuEamMelphalanSolventDose(getDose(BUEAM_ID, "melphalan_mg_m2", doseOverrides) * calc.bsa)
+    } else if (idx >= 0 && med.solvent && med.id !== "etoposide-bucyeto") {
+      solventDose = extractSolventDose(sourceLines, idx)
+    }
     const dynamicHydration = /^hydration-(high|low)-/.test(med.id)
     const rateNote = dynamicHydration && idx >= 0 ? extractRateNote(sourceLines, idx) : undefined
-    const defaultTimes =
-      rateNote && dynamicHydration
-        ? getCalculatedHydrationTimes(
-            Number.parseFloat(rateNote.replaceAll(",", "")),
-            day,
-            med.hydrationStartDay ?? day,
-          )
-        : med.defaultTimes
+    let defaultTimes = med.defaultTimes
+    if (med.id === "hydration-buflumel") {
+      defaultTimes = cordHydrationTimes
+    } else if (med.id === "fluorometholone-bueam") {
+      defaultTimes = buEamEyeDropTimes
+    } else if (buEamTransplantTime && (med.id === "stemcell-auto-bueam" || med.id === "stemcell-premed-bueam")) {
+      defaultTimes = [buEamTransplantTime]
+    } else if (med.id === "hydration-low-ptcy") {
+      defaultTimes = ["00:00", "12:00"]
+    } else if (rateNote && dynamicHydration) {
+      const hydrationRate = Number.parseFloat(rateNote.replaceAll(",", ""))
+      defaultTimes =
+        (med.id === "hydration-high-bueam" || med.id === "hydration-high-bumel") &&
+        lateStartFirstDayHydrationStart != null
+          ? getBuEamFirstDayHydrationTimes(hydrationRate, lateStartFirstDayHydrationStart)
+          : getCalculatedHydrationTimes(
+              hydrationRate,
+              day,
+              med.hydrationStartDay ?? day,
+            )
+    }
     return {
       ...med,
+      ...tacrolimusInfusion,
+      ...((med.id === "mmf-buflumel" || med.id === "mmf-tbi-flu-cy-cord")
+        ? getCordMmfOrderDisplay(getCordMmfDoseMg(calc.tbw))
+        : {}),
+      ...(isCordMelphalan && !solventDose
+        ? { solvent: undefined, detail: med.detail.replace(" <Mix>", "") }
+        : {}),
+      note: solventDose?.note ?? med.note,
       timeNote: isCyclophosphamide
         ? cyclophosphamideTimeNote(med.name, line)
         : med.timeNote,
       doseText,
       solventDoseText: solventDose?.text,
       solventDoseCalculated: solventDose?.calculated,
+      holdMainOrder:
+        med.holdMainOrder ||
+        (med.id === "fluorometholone-bueam" && day > -5),
       rateNote,
       defaultTimes,
     }

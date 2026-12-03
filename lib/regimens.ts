@@ -13,6 +13,11 @@ export interface RegimenCategory {
   regimens: RegimenOption[]
 }
 
+export const BUEAM_ID = "bueam"
+export const BUFLU_ATG_MAC_ID = "buflu-atg-mac"
+export const BUFLU_ATG_RIC_ID = "buflu-atg-ric"
+export const TBI_FLU_CY_CORD_ID = "tbi-flu-cy-cord"
+
 export const REGIMEN_CATEGORIES: RegimenCategory[] = [
   {
     id: "auto",
@@ -22,15 +27,25 @@ export const REGIMEN_CATEGORIES: RegimenCategory[] = [
       { id: "bucyeto", label: "BuCyEto", available: true, hasBusulfan: true },
       { id: "thiobucy", label: "ThioBuCy", available: true, hasBusulfan: true },
       { id: "bumel", label: "BuMel", available: true, hasBusulfan: true },
+      { id: BUEAM_ID, label: "buEAM", available: true, hasBusulfan: true },
     ],
   },
   {
     id: "allo",
     label: "Allo",
     regimens: [
-      { id: "buflubatg", label: "BuFluATG", available: true, hasBusulfan: true },
+      { id: BUFLU_ATG_MAC_ID, label: "bufluATG(MAC)", available: true, hasBusulfan: true },
+      { id: BUFLU_ATG_RIC_ID, label: "bufluATG(RIC)", available: true, hasBusulfan: true },
       { id: "buflu-ptcy", label: "Buflu-PTCy", available: true, hasBusulfan: true },
       { id: "tbi-cy", label: "TBI-Cy", available: true, hasBusulfan: false },
+    ],
+  },
+  {
+    id: "cord",
+    label: "Cord",
+    regimens: [
+      { id: "buflumel", label: "bufluMEL", available: true, hasBusulfan: true },
+      { id: TBI_FLU_CY_CORD_ID, label: "TBI-Flu/Cy", available: true, hasBusulfan: false },
     ],
   },
   {
@@ -49,7 +64,7 @@ export function findRegimen(id: string | null): RegimenOption | null {
   return null
 }
 
-/** 카테고리 라벨을 포함한 표시용 이름 (예: "Allo - BuFluATG") */
+/** 카테고리 라벨을 포함한 표시용 이름 (예: "Allo - bufluATG(MAC)") */
 export function getSelectedRegimenLabel(id: string | null): string | null {
   if (!id) return null
   for (const cat of REGIMEN_CATEGORIES) {
@@ -59,7 +74,7 @@ export function getSelectedRegimenLabel(id: string | null): string | null {
   return null
 }
 
-/** 레지멘이 속한 카테고리 id ("auto" | "allo" | "cart") */
+/** 레지멘이 속한 카테고리 id ("auto" | "allo" | "cord" | "cart") */
 export function getRegimenCategoryId(id: string | null): string | null {
   if (!id) return null
   for (const cat of REGIMEN_CATEGORIES) {
@@ -73,9 +88,18 @@ export function isAutoRegimen(id: string | null): boolean {
   return getRegimenCategoryId(id) === "auto"
 }
 
-/** 동종(allo) 레지멘 여부 — BuFluATG, Buflu-PTCy, TBI-Cy */
+/** 동종(allo) 레지멘 여부 */
 export function isAlloRegimen(id: string | null): boolean {
   return getRegimenCategoryId(id) === "allo"
+}
+
+/** 제대혈이식(Cord) 레지멘 여부 */
+export function isCordRegimen(id: string | null): boolean {
+  return getRegimenCategoryId(id) === "cord"
+}
+
+export function isBufluAtgRegimen(id: string | null): boolean {
+  return id === BUFLU_ATG_MAC_ID || id === BUFLU_ATG_RIC_ID
 }
 
 /** PTCy 포함 레지멘 여부 (G-CSF 시작일 분기 등) */

@@ -15,7 +15,7 @@ interface StepDef {
 const STEPS: StepDef[] = [
   { label: "레지멘 선택", href: "/" },
   { label: "환자 정보", href: "/patient" },
-  { label: "레지멘 확인", href: "/regimen" },
+  { label: "레지멘 용량 확인", href: "/regimen" },
   { label: "오더 스케줄", href: "/order" },
   { label: "완료", href: "/done" },
 ]

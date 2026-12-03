@@ -60,7 +60,9 @@ export function OrderMedRow({ med, times, onChange, alt }: Props) {
                 </span>
               )}
             </p>
-            <p className="break-words text-[11px] not-italic text-ocs-muted">{med.detail}</p>
+            <p className="break-words text-[11px] not-italic text-ocs-muted">
+              <MixText text={med.detail} />
+            </p>
             {med.note && (
               <p className="mt-0.5 break-words text-[11px] not-italic text-ocs-highlight/80">{med.note}</p>
             )}
@@ -82,7 +84,7 @@ export function OrderMedRow({ med, times, onChange, alt }: Props) {
         {med.solvent && (
           <div className="grid grid-cols-1 items-start gap-1 px-3 pb-1.5 pl-6 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-4">
             <p className="break-words text-[13px] not-italic text-ocs-text">
-              {med.solvent}
+              <MixText text={med.solvent} />
               {med.solventDoseText && (
                 <span
                   className={cn(
@@ -108,7 +110,9 @@ export function OrderMedRow({ med, times, onChange, alt }: Props) {
             <div className="min-w-0">
               <p className="break-words text-[13px] font-semibold not-italic text-ocs-text">{item.name}</p>
               {item.detail && (
-                <p className="break-words text-[11px] not-italic text-ocs-muted">{item.detail}</p>
+                <p className="break-words text-[11px] not-italic text-ocs-muted">
+                  <MixText text={item.detail} />
+                </p>
               )}
             </div>
             <span aria-hidden="true" />
@@ -139,7 +143,9 @@ export function OrderMedRow({ med, times, onChange, alt }: Props) {
               )}
             </p>
             {med.repeatDetailOnFirstDose && firstDoseDetail && (
-              <p className="break-words text-[11px] not-italic text-ocs-muted">{firstDoseDetail}</p>
+              <p className="break-words text-[11px] not-italic text-ocs-muted">
+                <MixText text={firstDoseDetail} />
+              </p>
             )}
             {med.bundleItems?.map((item) => (
               <div className="mt-1 min-w-0" key={`${med.id}-first-${item.name}`}>
@@ -149,7 +155,9 @@ export function OrderMedRow({ med, times, onChange, alt }: Props) {
                   <span>{item.name}</span>
                 </p>
                 {item.detail && (
-                  <p className="break-words text-[11px] not-italic text-ocs-muted">{item.detail}</p>
+                  <p className="break-words text-[11px] not-italic text-ocs-muted">
+                    <MixText text={item.detail} />
+                  </p>
                 )}
               </div>
             ))}
@@ -158,6 +166,19 @@ export function OrderMedRow({ med, times, onChange, alt }: Props) {
         </div>
       )}
     </div>
+  )
+}
+
+/** 실제 오더 문자열에서 <Mix> 토큰만 눈에 띄게 강조한다. */
+function MixText({ text }: { text: string }) {
+  return text.split(/(<mix>)/gi).map((part, index) =>
+    part.toLowerCase() === "<mix>" ? (
+      <span key={`${part}-${index}`} className="text-yellow-300">
+        {part}
+      </span>
+    ) : (
+      part
+    ),
   )
 }
 

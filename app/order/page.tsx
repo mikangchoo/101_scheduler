@@ -6,12 +6,25 @@ import { ArrowLeft, ArrowRight, ChevronDown } from "lucide-react"
 import { StepHeader } from "@/components/step-header"
 import { Badge, OrderMedRow } from "@/components/order-med-row"
 import { useFlow } from "@/contexts/flow-context"
-import { findRegimen, isAlloRegimen, isAutoRegimen } from "@/lib/regimens"
+import {
+  BUEAM_ID,
+  TBI_FLU_CY_CORD_ID,
+  findRegimen,
+  isAlloRegimen,
+  isAutoRegimen,
+  isBufluAtgRegimen,
+} from "@/lib/regimens"
 import { computeCalc, isValidPatient } from "@/lib/calc"
 import { formatDay, getOrderDaysForRegimen, getPullLimitMin } from "@/lib/order-schedule"
 import type { OrderMedWithMeta } from "@/lib/order-schedule"
 import { buildOrderWindow, effectiveSettings, PRN_ORDERS } from "@/lib/order-window"
-import { describeStart, NO_CONSENT_OPTIONS, type NoConsentStart } from "@/lib/schedule-settings"
+import {
+  describeStart,
+  isPullForward,
+  NO_CONSENT_OPTIONS,
+  type NoConsentStart,
+  type ScheduleSettings,
+} from "@/lib/schedule-settings"
 import type { RenderLine } from "@/lib/regimen-render"
 import { cn } from "@/lib/utils"
 
@@ -89,19 +102,28 @@ export default function OrderPage() {
   const prnTimes = useMemo(() => {
     if (!window_) return {}
     const infusionTime = regimenId === "fc" ? null : isAutoRegimen(regimenId) ? "14:00" : "17:00"
-    return getPrnTimes(day, window_.meds, times, infusionTime, regimenId)
-  }, [day, window_, times, regimenId])
+    return getPrnTimes(
+      day,
+      window_.meds,
+      times,
+      infusionTime,
+      regimenId,
+      scheduleSettings,
+      window_.isFirstDay,
+    )
+  }, [day, window_, times, regimenId, scheduleSettings])
 
   const donorRequired = isAlloRegimen(regimenId)
   const donorReady = !donorRequired || scheduleSettings.donorType != null
+  const isBufluAtg = isBufluAtgRegimen(regimenId)
   const donorDescription =
-    regimenId === "buflubatg"
+    isBufluAtg
       ? "혈연은 ATG 1.5mg/kg/day + CsA + MTX, 비혈연은 ATG 2.5mg/kg/day + Tacrolimus + MTX 오더로 연결됩니다."
       : regimenId === "buflu-ptcy"
         ? "혈연은 CsA + MMF, 비혈연은 Tacrolimus + MMF 오더로 연결됩니다."
         : "혈연은 CsA + MTX, 비혈연은 Tacrolimus + MTX + ATG 오더로 연결됩니다."
   const donorWarning =
-    regimenId === "buflubatg"
+    isBufluAtg
       ? "공여자 유형을 선택해야 ATG 용량과 CsA/Tacrolimus 실제 오더가 확정됩니다."
       : "공여자 유형을 선택해야 CsA 또는 Tacrolimus 실제 오더가 생성됩니다."
 
@@ -110,8 +132,9 @@ export default function OrderPage() {
   const firstDay = window_.firstChemoDay ?? day
   const isFirstDay = window_.isFirstDay
   const applied = effectiveSettings(scheduleSettings, day, firstDay)
-  const pulled = (scheduleSettings.pullForward ?? {})[day] === true
+  const pulled = isPullForward(scheduleSettings, day)
   const pullLimitMin = getPullLimitMin(regimenId, day)
+  const pullLimitNote = pullLimitMin === 60 ? " (Busulfan 연속 투약 → 1시간 제한)" : ""
 
   return (
     <main className="min-h-dvh bg-background">
@@ -195,8 +218,7 @@ export default function OrderPage() {
             <>
               <p className="text-sm font-medium text-foreground">항암제를 당길까요?</p>
               <p className="mt-1 text-xs text-muted-foreground">
-                전일 투약시간을 기준으로 최대 {pullLimitMin / 60}시간 당깁니다
-                {pullLimitMin === 60 ? " (Busulfan 연속 투약 → 1시간 제한)" : ""}.
+                전일 투약시간을 기준으로 최대 {pullLimitMin / 60}시간 당깁니다{pullLimitNote}.
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <ChoiceButton active={pulled} onClick={() => setPullForward(true)} label="예" />
@@ -204,7 +226,7 @@ export default function OrderPage() {
               </div>
               <p className="mt-2 text-xs text-muted-foreground">
                 {dayLabel(day)} · {describeStart(applied)}
-                {pulled ? ` · ${pullLimitMin}분 당김 적용` : ""}
+                {pulled ? ` · 최대 ${pullLimitMin}분 당김 설정` : ""}
               </p>
             </>
           ) : (
@@ -260,7 +282,6 @@ export default function OrderPage() {
             )}
           </div>
 
-          {/* PRN order — 모든 일자 공통 */}
           <div className="grid grid-cols-1 gap-1 border-t border-ocs-border bg-ocs-header px-3 py-2 text-[13px] font-semibold text-white sm:grid-cols-[minmax(0,1fr)_auto]">
             <span>PRN order</span>
             <span className="sm:text-right">수행시간</span>
@@ -360,6 +381,8 @@ function getPrnTimes(
   times: TimesState,
   infusionTime: string | null,
   regimenId: string | null,
+  settings: ScheduleSettings,
+  isFirstChemoDay: boolean,
 ): Record<string, string[]> {
   const nsTimes: string[] = []
   const d5wTimes: string[] = []
@@ -370,17 +393,19 @@ function getPrnTimes(
     const medTimes = times[`${day}:${med.id}`] ?? med.defaultTimes
     const solvent = med.solvent?.toLowerCase() ?? ""
     if (solvent.includes("dextrose") || solvent.includes("d5w")) {
-      d5wTimes.push(...medTimes)
+      d5wTimes.push(...medTimes.map(() => "00:00"))
       d5wCount += 1
     } else {
-      nsTimes.push(...medTimes)
+      nsTimes.push(...medTimes.map(() => "00:00"))
     }
   }
 
-  // 주입술 시간 = Allo 17:00 / Auto 14:00, D0 에만 NS 고정 스케줄
-  const d0Ns = day === 0 && infusionTime ? [infusionTime, infusionTime] : []
+  // 이식 오더 수는 유지하되 PRN NS 수행시간은 00:00으로 통일한다.
+  const d0Ns = day === 0 && infusionTime ? ["00:00", "00:00"] : []
   const fcD1Ns = regimenId === "fc" && day === 1 ? ["00:00"] : []
-  const tbiPremedNs = meds.some((med) => med.id === "tbi-metoclopramide")
+  const tbiPremedNs = meds.some(
+    (med) => med.id === "tbi-metoclopramide" || med.id.startsWith("tbi-premed-metoclopramide-"),
+  )
     ? ["00:00"]
     : []
   const hasScheduledLasix10mg = meds.some(
@@ -389,13 +414,27 @@ function getPrnTimes(
       med.scheduleKind === "fixed" &&
       med.defaultTimes.includes("06:00"),
   )
+  const hasCordTbiFluCyUrineOutput =
+    regimenId === TBI_FLU_CY_CORD_ID &&
+    meds.some((med) => med.id === "urine-output-tbi-flu-cy-cord")
+  let lasixTimes: string[] = []
+  const usesBuEamLateStartLogic = regimenId === BUEAM_ID || regimenId === "bumel"
+  const isLateStartFirstDayWithoutConsent =
+    usesBuEamLateStartLogic && isFirstChemoDay && settings.consentReceived === false
+  if (isLateStartFirstDayWithoutConsent) {
+    if (settings.noConsentStart === "13:00" || settings.noConsentStart === "13:30") {
+      lasixTimes = ["18:00(UO<1L)"]
+    }
+  } else if (hasScheduledLasix10mg || hasCordTbiFluCyUrineOutput) {
+    lasixTimes = ["06:00(UO<1L)", "12:00", "18:00"]
+  }
 
   return {
     ns100: [...d0Ns, ...fcD1Ns],
     ns50: [...d0Ns, ...fcD1Ns, ...tbiPremedNs, ...nsTimes],
     d5w50: [...d5wTimes],
     d5w20: Array.from({ length: d5wCount * 2 }, () => "00:00"),
-    lasix: hasScheduledLasix10mg ? ["06:00(UO<1L)", "12:00", "18:00"] : [],
+    lasix: lasixTimes,
     "chlorph-prn": [],
   }
 }

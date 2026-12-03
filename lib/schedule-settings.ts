@@ -2,7 +2,7 @@
 export const CONSENT_YES_START = "11:00"
 
 /** Options when consent form is NOT received */
-export type NoConsentStart = "13:00" | "13:30" | "16:30" | "17:30"
+export type NoConsentStart = "13:00" | "13:30" | "16:30" | "17:30" | "19:00"
 
 /** Allo GVHD prophylaxis branch. Null means not selected yet. */
 export type DonorType = "related" | "unrelated" | null
@@ -12,6 +12,7 @@ export const NO_CONSENT_OPTIONS: { value: NoConsentStart; label: string }[] = [
   { value: "13:30", label: "1:30 P.M." },
   { value: "16:30", label: "4:30 P.M." },
   { value: "17:30", label: "5:30 P.M." },
+  { value: "19:00", label: "7:00 P.M." },
 ]
 
 /** 항암제 당기기 한도 (분) */
@@ -25,8 +26,8 @@ export interface ScheduleSettings {
   consentReceived: boolean | null
   /** Used when consentReceived === false */
   noConsentStart: NoConsentStart
-  /** 첫 항암 투약일 이후 일자별 "항암제 당기기" 여부 */
-  pullForward: Record<number, boolean>
+  /** 첫 항암 투약일 이후 일자별 선택값. 선택하지 않은 날짜는 기본적으로 당긴다. */
+  pullForward: Partial<Record<number, boolean>>
   /** Allo donor branch used to choose ATG dose and CsA/Tacrolimus orders. */
   donorType: DonorType
 }
@@ -44,9 +45,9 @@ export function getChemoStartTime(settings: ScheduleSettings): string {
   return CONSENT_YES_START
 }
 
-/** 해당 일자에 당기기가 선택되었는지 */
+/** 날짜별 선택을 우선하고, 선택값이 없으면 당기기를 적용한다. */
 export function isPullForward(settings: ScheduleSettings, day: number): boolean {
-  return (settings.pullForward ?? {})[day] === true
+  return settings.pullForward?.[day] ?? true
 }
 
 /* ---------------- time utils (shared) ---------------- */
@@ -68,6 +69,11 @@ export function isShifted(settings: ScheduleSettings): boolean {
   return getChemoStartTime(settings) !== CONSENT_YES_START
 }
 
+/** 저녁 시작으로 간주해 경구약·Mycamine 시간을 늦추는 항암 시작시간 */
+export function isLateChemoStart(start: string): boolean {
+  return start === "16:30" || start === "17:30" || start === "19:00"
+}
+
 /** BID oral */
 export function getBidOralTimes(settings: ScheduleSettings): string[] {
   const start = getChemoStartTime(settings)
@@ -76,7 +82,7 @@ export function getBidOralTimes(settings: ScheduleSettings): string[] {
     return ["12:00", "22:00"]
   }
 
-  if (start === "16:30" || start === "17:30") {
+  if (isLateChemoStart(start)) {
     return ["18:00", "22:00"]
   }
 
@@ -91,7 +97,7 @@ export function getTidOralTimes(settings: ScheduleSettings): string[] {
     return ["12:00", "18:00", "22:00"]
   }
 
-  if (start === "16:30" || start === "17:30") {
+  if (isLateChemoStart(start)) {
     return ["18:00", "22:00"]
   }
 
@@ -113,7 +119,7 @@ export function getQdOralTime(
   }
 
   if (
-    (start === "16:30" || start === "17:30") &&
+    isLateChemoStart(start) &&
     toMinutes(base) < toMinutes("18:00")
   ) {
     return "18:00"
@@ -125,7 +131,7 @@ export function getQdOralTime(
 /** Mycamine 1일 1회 */
 export function getMycamineTime(settings: ScheduleSettings): string {
   const start = getChemoStartTime(settings)
-  return start === "16:30" || start === "17:30" ? "20:00" : "16:00"
+  return isLateChemoStart(start) ? "20:00" : "16:00"
 }
 
 export function describeStart(settings: ScheduleSettings): string {

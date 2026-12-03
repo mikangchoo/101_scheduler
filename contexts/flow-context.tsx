@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react"
 import type { PatientInput } from "@/lib/calc"
 import type { DoseOverrides } from "@/lib/dose-overrides"
+import { BUFLU_ATG_MAC_ID } from "@/lib/regimens"
 import { DEFAULT_SCHEDULE_SETTINGS, type ScheduleSettings } from "@/lib/schedule-settings"
 
 export interface FlowState {
@@ -44,6 +45,7 @@ function loadInitial(): FlowState {
       return {
         ...EMPTY,
         ...parsed,
+        regimenId: parsed.regimenId === "buflubatg" ? BUFLU_ATG_MAC_ID : parsed.regimenId ?? EMPTY.regimenId,
         scheduleSettings: {
           ...freshScheduleSettings(),
           ...parsed.scheduleSettings,

@@ -1,4 +1,13 @@
-import { isAutoRegimen, type OrderMed } from "@/lib/regimens"
+import {
+  BUEAM_ID,
+  BUFLU_ATG_MAC_ID,
+  BUFLU_ATG_RIC_ID,
+  TBI_FLU_CY_CORD_ID,
+  isAlloRegimen,
+  isAutoRegimen,
+  isBufluAtgRegimen,
+  type OrderMed,
+} from "@/lib/regimens"
 import {
   BUSULFAN_PULL_MIN,
   CHEMO_PULL_MIN,
@@ -8,6 +17,7 @@ import {
   getMycamineTime,
   getQdOralTime,
   getTidOralTimes,
+  isLateChemoStart,
   isPullForward,
   toMinutes,
   type ScheduleSettings,
@@ -97,7 +107,7 @@ interface MedDef {
   /** 분할 투약 시 각 시작시간마다 suffix를 반복 표시 */
   suffixEachTime?: boolean
   /** 한 오더를 동일 간격의 연속 투약으로 나눠 표시 */
-  splitInfusion?: { count: number; intervalMin: number }
+  splitInfusion?: { count: number; intervalMin: number; markDayOffset?: boolean }
   /** 수행시간 옆 부가 표기 (얼음/EKG, 이식<>24hr 등) */
   timeNote?: string
   /** 첫 수행시간 바로 뒤에만 표시할 부가 표기 */
@@ -136,6 +146,8 @@ interface MedDef {
   noHoldFirstDose?: boolean
   /** 투약 일자 */
   days: number[]
+  /** 첫 투약일부터 이후 오더 날짜마다 표시 */
+  dailyFromStart?: boolean
   /** Allo 공여자 유형에 따라 CsA/Tacrolimus 실제 오더를 상호배타적으로 표시 */
   donorType?: Exclude<ScheduleSettings["donorType"], null>
   rule: TimeRule
@@ -148,9 +160,12 @@ interface MedDef {
  * ------------------------------------------------------------------ */
 
 const NS50 = "Normal saline 50mL bag 중외      1 bag  [IV]  <Mix>  x1"
+const NS50_MIV = "Normal saline 50mL bag 중외      1 bag  [MIV]  x1"
 const NS100 = "Normal saline 100mL bag 대한      1 bag  [IV]  <Mix>  x1"
+const NS150_MIV = "Normal saline 150mL      [MIV]  x1"
 const NS250 = "Normal saline 250mL btl 중외      1 btl  [IV]  <Mix>  x1"
 const NS500 = "Normal saline 500mL btl 대한      1 btl  [IV]  <Mix>  x1"
+const NS500_MIV = "Normal saline 500mL btl 대한      1 btl  [MIV]  x1"
 const D5W100 = "Dextrose 5% 100mL bag 중외      1 bag  [IV]  <Mix>  x1"
 const D5W200 = "Dextrose 5% 200mL bag 중외      1 bag  [IV]  <Mix>  x1"
 
@@ -161,6 +176,14 @@ const D5W200 = "Dextrose 5% 200mL bag 중외      1 bag  [IV]  <Mix>  x1"
 const NS_MIX = "Normal saline bag      [IV]  <Mix>  x1"
 const NS_TWO_BAG_MIX = "Normal saline 1000mL bag 이노엔      1 bag [MIV] <Mix> x2"
 const D5W_MIX = "Dextrose 5% bag      [IV]  <Mix>  x1"
+
+/** 화면에 표시하는 Tacrolimus 용량(mg)으로 용매와 수행시간 접미사를 선택한다. */
+export function getTacrolimusInfusionDisplay(doseMg: number): { solvent: string; suffix: string } | undefined {
+  if (!Number.isFinite(doseMg) || doseMg <= 0) return undefined
+  return doseMg < 2
+    ? { solvent: NS150_MIV, suffix: "6.2ch" }
+    : { solvent: NS500_MIV, suffix: "20ch" }
+}
 
 export interface OrderBundleItem {
   name: string
@@ -175,6 +198,17 @@ function vitaminKOrder(id: string, days: number[]): MedDef {
     tit: true,
     days,
     sort: 79,
+    rule: { type: "fixed", times: [] },
+  }
+}
+
+function waterForIrrigationOrder(id: string, bottles: number): MedDef {
+  return {
+    id,
+    name: "Water for Irrigation 1L 중외",
+    detail: `${bottles} btl [Apply] ut dict daily `,
+    days: [0],
+    sort: 2,
     rule: { type: "fixed", times: [] },
   }
 }
@@ -205,6 +239,12 @@ export function getCalculatedHydrationTimes(
 ): string[] {
   if (!Number.isFinite(rateCcHr) || rateCcHr <= 0) return []
 
+  if (rateCcHr > 210) {
+    return ["00:00", "04:00", "08:00", "12:00", "16:00", "20:00"]
+  }
+  if (rateCcHr >= 131 && rateCcHr <= 166) {
+    return ["00:00", "06:00", "12:00", "18:00"]
+  }
   if (rateCcHr > 130) {
     return ["00:00", "05:00", "10:00", "15:00", "20:00"]
   }
@@ -230,7 +270,20 @@ const HDMEL_MELPHALAN_DAYS = [-3, -2] as const
 const HDMEL_HYDRATION_REVIEW_DAY = -1
 const HDMEL_HYDRATION_REVIEW_MINUTE = 8 * 60
 
-type MelphalanHydrationRate = 75 | 250
+interface MelphalanHydrationOptions {
+  activeStartDay?: number
+  activeEndDay?: number
+  reviewDay?: number | null
+  baselineRateCcHr?: number
+  boostRateCcHr?: number
+  /** 새 1 L 백에 4시간 교환을 적용할 증속 상한 */
+  fourHourBoostMaxRateCcHr?: number
+  /** 이 날짜가 지난 후에는 자정을 넘긴 증속 구간만 표시 */
+  baselineEndDay?: number
+  roundWindowToHour?: boolean
+  /** 증속 구간이 없는 날에는 기본 수액에 계산형 교환표를 적용한다. */
+  useCalculatedBaselineTimes?: boolean
+}
 
 export interface MelphalanStart {
   day: number
@@ -246,14 +299,14 @@ interface HydrationWindow {
 type HydrationEvent =
   | {
       at: number
-      rateCcHr: MelphalanHydrationRate
+      rateCcHr: number
       kind: "bag-change"
       /** 속도 표기가 필요한 00:00/250ch 시작 이벤트 */
       showRate?: boolean
     }
   | {
       at: number
-      rateCcHr: MelphalanHydrationRate
+      rateCcHr: number
       kind: "rate-change"
     }
   | {
@@ -263,7 +316,7 @@ type HydrationEvent =
 
 interface HydrationBagState {
   remainingCc: number
-  rateCcHr: MelphalanHydrationRate
+  rateCcHr: number
   updatedAt: number
 }
 
@@ -331,7 +384,12 @@ function getExactBagEmptyAt(state: HydrationBagState): number {
 function getScheduledBagChangeAt(state: HydrationBagState): number {
   const exactEmptyAt = getExactBagEmptyAt(state)
   // 부동소수점 오차로 정확한 정시가 한 시간 전으로 내려가지 않게 보정한다.
-  return Math.floor((exactEmptyAt + 1e-7) / HOUR_MINUTES) * HOUR_MINUTES
+  const hour = Math.floor((exactEmptyAt + 1e-7) / HOUR_MINUTES) * HOUR_MINUTES
+  if (hour > state.updatedAt) return hour
+  // 속변과 소진이 동시에 발생하면 즉시 교환한다. 다음 반복은 새 bag부터 계산한다.
+  if (state.remainingCc === 0) return state.updatedAt
+  // 정시가 현재/과거이면 소진 시각의 분 단위로 계산해 같은 시각을 반복하지 않는다.
+  return Math.max(state.updatedAt + 1, Math.floor(exactEmptyAt + 1e-7))
 }
 
 function formatHydrationEvent(event: HydrationEvent): string {
@@ -345,39 +403,50 @@ function formatHydrationEvent(event: HydrationEvent): string {
 /**
  * Melphalan hydration 수행시간 계산
  *
- * - Melphalan -6시간부터 +12시간까지 250ch
+ * - Melphalan -6시간부터 +12시간까지 증속 (기본 HDMEL 250ch)
  * - `속변`은 bag을 교환하지 않고 기존 잔량을 유지
  * - bag 잔량과 현재 속도로 소진시각을 계산한 뒤 직전 정시에 교환
- * - 250ch 시작 및 D-2/D-1 00:00 수행은 새 1L bag으로 교환
+ * - 설정된 증속 범위에서는 새 1L bag을 4시간마다 교환
+ * - 증속 시작 및 D-2/D-1 00:00 수행은 새 1L bag으로 교환
  * - 기본 HDMEL 모드에서는 D-1 08:00에 주치의확인을 표시하고 종료
  * - BuMel은 options의 D-6~D+3 연속 범위에서 250ch window 밖을 75ch로 유지
  */
 export function buildMelphalanHydrationTimes(
   day: number,
   melphalanStarts: MelphalanStart[],
-  options: {
-    activeStartDay?: number
-    activeEndDay?: number
-    reviewDay?: number | null
-  } = {},
+  options: MelphalanHydrationOptions = {},
 ): string[] {
   if (melphalanStarts.length === 0) return []
+
+  const baselineRate = options.baselineRateCcHr ?? 75
+  const boostRate = options.boostRateCcHr ?? 250
+  if ([baselineRate, boostRate].some((rate) =>
+    !Number.isFinite(rate) || rate <= 0 || rate > HYDRATION_BAG_VOLUME_CC * HOUR_MINUTES,
+  )) return []
+
+  const extendFourHourBoost = options.fourHourBoostMaxRateCcHr != null &&
+    boostRate > HYDRATION_BAG_VOLUME_CC / 4 &&
+    boostRate <= options.fourHourBoostMaxRateCcHr
 
   const firstMelphalanDay = Math.min(...melphalanStarts.map((start) => start.day))
   const activeStartDay = options.activeStartDay ?? firstMelphalanDay
   const activeEndDay = options.activeEndDay ?? HDMEL_HYDRATION_REVIEW_DAY
   const reviewDay = options.reviewDay === undefined ? HDMEL_HYDRATION_REVIEW_DAY : options.reviewDay
-  const continuousBaseline = options.activeStartDay != null || options.activeEndDay != null
+  const continuousBaseline =
+    options.activeStartDay != null || options.activeEndDay != null || options.baselineEndDay != null
   if (day < activeStartDay || day > activeEndDay) return []
 
+  const windowMinute = options.roundWindowToHour === false
+    ? (minute: number) => minute
+    : roundToSchedulingHour
   const windows = mergeHydrationWindows(
     melphalanStarts.map(({ day: melphalanDay, minute }) => {
       const melphalanAt = melphalanDay * DAY_MINUTES + minute
       return {
-        start: roundToSchedulingHour(
+        start: windowMinute(
           melphalanAt - MELPHALAN_HYDRATION_BEFORE_MINUTES,
         ),
-        end: roundToSchedulingHour(
+        end: windowMinute(
           melphalanAt + MELPHALAN_HYDRATION_AFTER_MINUTES,
         ),
       }
@@ -386,9 +455,24 @@ export function buildMelphalanHydrationTimes(
 
   const dayStart = day * DAY_MINUTES
   const dayEnd = dayStart + DAY_MINUTES
-  const scheduleEnd =
-    reviewDay != null && day === reviewDay
-      ? dayStart + HDMEL_HYDRATION_REVIEW_MINUTE
+  const windowAtMidnight = windows.find((window) => window.start <= dayStart && dayStart < window.end)
+  const baselineActive = day <= (options.baselineEndDay ?? activeEndDay)
+  if (!baselineActive && !windowAtMidnight) return []
+  const reviewToday = baselineActive && reviewDay != null && day === reviewDay
+  if (
+    options.useCalculatedBaselineTimes &&
+    baselineActive &&
+    !reviewToday &&
+    !windows.some((window) => window.start < dayEnd && window.end > dayStart)
+  ) {
+    return getCalculatedHydrationTimes(baselineRate, day, activeStartDay).map(
+      (time, index) => index === 0 ? `${time}(${baselineRate}ch)` : time,
+    )
+  }
+  const scheduleEnd = reviewToday
+    ? dayStart + HDMEL_HYDRATION_REVIEW_MINUTE
+    : !baselineActive && windowAtMidnight
+      ? Math.min(dayEnd, windowAtMidnight.end)
       : dayEnd
   const fixedEvents = new Map<number, HydrationEvent>()
 
@@ -414,15 +498,9 @@ export function buildMelphalanHydrationTimes(
   const lastCarryDay = Math.max(...melphalanStarts.map((start) => start.day + 1))
 
   if (continuousBaseline || (day > firstMelphalanDay && day <= lastCarryDay)) {
-    const rateAtMidnight: MelphalanHydrationRate = windows.some(
-      (window) => window.start <= dayStart && dayStart < window.end,
-    )
-      ? 250
-      : 75
-
     addFixedEvent({
       at: dayStart,
-      rateCcHr: rateAtMidnight,
+      rateCcHr: windowAtMidnight ? boostRate : baselineRate,
       kind: "bag-change",
       showRate: true,
     })
@@ -432,23 +510,23 @@ export function buildMelphalanHydrationTimes(
     if (window.start >= dayStart && window.start < scheduleEnd) {
       addFixedEvent({
         at: window.start,
-        rateCcHr: 250,
+        rateCcHr: boostRate,
         kind: "bag-change",
         showRate: true,
       })
     }
 
     // 자정에는 해당 날짜의 새 bag 오더가 우선하므로 별도 속변을 만들지 않는다.
-    if (window.end > dayStart && window.end < scheduleEnd) {
+    if (baselineActive && window.end > dayStart && window.end < scheduleEnd) {
       addFixedEvent({
         at: window.end,
-        rateCcHr: 75,
+        rateCcHr: baselineRate,
         kind: "rate-change",
       })
     }
   }
 
-  if (reviewDay != null && day === reviewDay) {
+  if (reviewToday) {
     addFixedEvent({
       at: scheduleEnd,
       kind: "physician-check",
@@ -465,7 +543,11 @@ export function buildMelphalanHydrationTimes(
     if (!state) return
 
     while (true) {
-      const bagChangeAt = getScheduledBagChangeAt(state)
+      const useFourHourInterval: boolean = extendFourHourBoost &&
+        state.rateCcHr === boostRate && state.remainingCc === HYDRATION_BAG_VOLUME_CC
+      const bagChangeAt: number = useFourHourInterval
+        ? state.updatedAt + 4 * HOUR_MINUTES
+        : getScheduledBagChangeAt(state)
       if (bagChangeAt >= limitAt) break
 
       state = consumeHydrationUntil(state, bagChangeAt)
@@ -505,7 +587,7 @@ export function buildMelphalanHydrationTimes(
     schedule.push(event)
   }
 
-  // reviewDay는 주치의확인 시각까지, 그 외 날짜는 자정 전까지만 교환시간을 생성한다.
+  // 주치의확인 시각, 증속 구간 종료 또는 자정 전까지만 교환시간을 생성한다.
   appendBagChangesBefore(scheduleEnd)
 
   return schedule.sort((a, b) => a.at - b.at).map(formatHydrationEvent)
@@ -672,7 +754,7 @@ const THIOBUCY_MEDS: MedDef[] = [
     id: "granisetron-iv",
     name: "Kanitron 3mg/3mL inj(Granisetron)      3 mg(3 mL)  [IV]   x1",
     detail: "3 mg [IV] qd",
-    solvent: NS50,
+    solvent: NS50_MIV,
     days: [-5, -4, -3],
     sort: 5,
     firstDoseExtra: true,
@@ -736,6 +818,15 @@ const THIOBUCY_MEDS: MedDef[] = [
     days: [-3, -2, -1, 0],
     sort: 80,
     rule: { type: "hydration", rateCcHr: 125 },
+  },
+  {
+    id: "hydration-low-thiobucy",
+    name: "Dextrose 5% & Na K2 1L bag(D5W/na77mEq/K20mEq)",
+    detail: "[IV] 1.5L/m²/day hydration · 이후 tapering",
+    sup: true,
+    days: [1],
+    sort: 80,
+    rule: { type: "hydration", rateCcHr: 63 },
   },
   {
     id: "furosemide 10mg-thiobucy",
@@ -843,7 +934,7 @@ const HDMEL_MEDS: MedDef[] = [
     id: "granisetron-iv",
     name: "Kanitron 3mg/3mL inj(Granisetron)      3 mg(3 mL)  [IV]   x1",
     detail: "3 mg [IV] qd",
-    solvent: NS50,
+    solvent: NS50_MIV,
     days: [-3, -2],
     sort: 5,
     firstDoseExtra: true,
@@ -876,7 +967,7 @@ const HDMEL_MEDS: MedDef[] = [
     suffix: "MEL+1h",
     days: [-3, -2],
     sort: 30,
-    rule: { type: "relative", ref: "melphalan", offsetMin: 60 },
+    rule: { type: "relative", ref: "melphalan", offsetMin: 90 },
   },
   {
     id: "citopcin-hdmel",
@@ -928,9 +1019,9 @@ const HDMEL_MEDS: MedDef[] = [
 ]
 
 /* ============================================================ *
- * BuFluATG
+ * bufluATG(MAC)
  * ============================================================ */
-const BUFLUBATG_MEDS: MedDef[] = [
+const BUFLU_ATG_MAC_MEDS: MedDef[] = [
   {
     id: "fludarabine",
     name: "Fludara 50mg inj(Fludarabine)",
@@ -1003,7 +1094,7 @@ const BUFLUBATG_MEDS: MedDef[] = [
     id: "granisetron-batg",
     name: "Kanitron 3mg/3mL inj(Granisetron)      3 mg(3 mL)  [IV]   x1",
     detail: "3 mg [IV] qd",
-    solvent: NS50,
+    solvent: NS50_MIV,
     days: [-6, -5, -4, -3],
     sort: 5,
     firstDoseExtra: true,
@@ -1100,7 +1191,7 @@ const BUFLUBATG_MEDS: MedDef[] = [
     id: "cyclosporine-batg",
     name: "Sandimmun 250mg/5ml inj(Cyclosporin A)",
     detail: "3 mg/kg/day [MIV] <Mix> x1 · continuous",
-    solvent: D5W_MIX,
+    solvent: D5W200,
     suffix: "8ch",
     continuous: true,
     firstDoseExtra: true,
@@ -1113,9 +1204,7 @@ const BUFLUBATG_MEDS: MedDef[] = [
   {
     id: "tacrolimus-batg",
     name: "Prograf 5mg/1mL inj(Tacrolimus)",
-    detail: "0.04 mg/kg/day [MIV] <Mix> x1 · continuous",
-    suffix: "20ch",
-    solvent: NS500,
+    detail: "0.04 mg/kg/day [MIV] x1 · continuous",
     continuous: true,
     firstDoseExtra: true,
     repeatDetailOnFirstDose: true,
@@ -1140,6 +1229,7 @@ const BUFLUBATG_MEDS: MedDef[] = [
     detail: "500 mg [P.O] bid q12h",
     oral: true,
     continuous: true,
+    dailyFromStart: true,
     days: [-6, -5, -4, -3, -2, -1, 0],
     sort: 70,
     rule: { type: "oral", freq: "bid" },
@@ -1150,6 +1240,7 @@ const BUFLUBATG_MEDS: MedDef[] = [
     detail: "400 mg [P.O] bid",
     oral: true,
     continuous: true,
+    dailyFromStart: true,
     days: [-6, -5, -4, -3, -2, -1, 0],
     sort: 72,
     rule: { type: "oral", freq: "bid" },
@@ -1160,6 +1251,7 @@ const BUFLUBATG_MEDS: MedDef[] = [
     detail: "1 tab [P.O] tid",
     oral: true,
     continuous: true,
+    dailyFromStart: true,
     days: [-6, -5, -4, -3, -2, -1, 0],
     sort: 71,
     rule: { type: "oral", freq: "tid" },
@@ -1170,6 +1262,7 @@ const BUFLUBATG_MEDS: MedDef[] = [
     detail: "50 mg [MIV] <Mix> q24h",
     solvent: NS100,
     continuous: true,
+    dailyFromStart: true,
     days: [-6, -5, -4, -3, -2, -1, 0],
     sort: 75,
     rule: { type: "mycamine" },
@@ -1191,7 +1284,49 @@ const BUFLUBATG_MEDS: MedDef[] = [
     sort: 1,
     rule: { type: "fixed", times: ["17:00"] },
   },
+  {
+    id: "grasin-batg",
+    name: "Grasin 300mcg/0.7mL PFS(Filgrastim)",
+    detail: "300 mcg(0.7 mL) [IV] x1",
+    bundleItems: [
+      {
+        name: "Grasin 150mcg/0.6mL PFS(Filgrastim)",
+        detail: "150 mcg(0.6 mL) [IV] x1",
+      },
+      {
+        name: "Dextrose 5% 50mL bag 중외",
+        detail: "1 bag [IV] x1",
+      },
+    ],
+    days: [1, 3, 6],
+    sort: 78,
+    rule: { type: "fixed", times: ["14:00"] },
+  },
   vitaminKOrder("vitk", [-6, 1]),
+]
+
+const BUFLU_ATG_RIC_CONDITIONING_DAYS = [-7, -6, -5, -4, -3, -2]
+const BUFLU_ATG_RIC_SUPPORT_DAYS = [...BUFLU_ATG_RIC_CONDITIONING_DAYS, -1, 0]
+const BUFLU_ATG_RIC_MED_DAYS: Partial<Record<string, number[]>> = {
+  fludarabine: BUFLU_ATG_RIC_CONDITIONING_DAYS,
+  "busulfan-batg": [-7, -6],
+  "levetiracetam-loading-batg": [-7],
+  "levetiracetam-loading-500mg-batg": [-7],
+  "levetiracetam-500mg-batg": [-6, -5],
+  "granisetron-batg": [-7, -6, -5, -4, -3],
+  "hydration-batg": BUFLU_ATG_RIC_CONDITIONING_DAYS,
+  "citopcin-batg": BUFLU_ATG_RIC_SUPPORT_DAYS,
+  "acyclovir-batg": BUFLU_ATG_RIC_SUPPORT_DAYS,
+  "ursa-batg": BUFLU_ATG_RIC_SUPPORT_DAYS,
+  "mycamine-batg": BUFLU_ATG_RIC_SUPPORT_DAYS,
+  vitk: [-7, 0],
+}
+
+const BUFLU_ATG_RIC_MEDS: MedDef[] = [
+  ...BUFLU_ATG_MAC_MEDS.map((med) => ({
+    ...med,
+    days: BUFLU_ATG_RIC_MED_DAYS[med.id] ?? med.days,
+  })),
 ]
 
 /* ============================================================ *
@@ -1270,7 +1405,7 @@ const BUFLU_PTCY_MEDS: MedDef[] = [
     id: "granisetron-ptcy",
     name: "Kanitron 3mg/3mL inj(Granisetron)      3 mg(3 mL)  [IV]   x1",
     detail: "3 mg [IV] qd",
-    solvent: NS50,
+    solvent: NS50_MIV,
     days: [-7, -6, -5, -4, -3, -2],
     sort: 5,
     firstDoseExtra: true,
@@ -1291,7 +1426,7 @@ const BUFLU_PTCY_MEDS: MedDef[] = [
     id: "granisetron-ptcy-post",
     name: "Kanitron 3mg/3mL inj(Granisetron)      3 mg(3 mL)  [IV]   x1",
     detail: "3 mg [IV] qd",
-    solvent: NS50,
+    solvent: NS50_MIV,
     days: [3],
     sort: 5,
     firstDoseExtra: true,
@@ -1345,6 +1480,15 @@ const BUFLU_PTCY_MEDS: MedDef[] = [
     rule: { type: "hydration", rateCcHr: 125 },
   },
   {
+    id: "hydration-low-ptcy",
+    name: "Dextrose 5% & Na K2 1L bag(D5W/na77mEq/K20mEq)",
+    detail: "[IV] 1.5L/day hydration · 이후 tapering",
+    sup: true,
+    days: [5],
+    sort: 80,
+    rule: { type: "hydration", rateCcHr: 63 },
+  },
+  {
     id: "furosemide 10mg-ptcy",
     name: "Lasix inj 20mg (Furosemide) 10mg",
     detail: "10 mg [IV] scheduled (D+3~D+4)",
@@ -1388,9 +1532,7 @@ const BUFLU_PTCY_MEDS: MedDef[] = [
   {
     id: "tacrolimus-ptcy",
     name: "Prograf 5mg/1mL inj(Tacrolimus)",
-    detail: "0.04 mg/kg/day [MIV] <Mix> x1 · D+5부터",
-    solvent: NS500,
-    suffix: "20ch",
+    detail: "0.04 mg/kg/day [MIV] x1 · D+5부터",
     continuous: true,
     firstDoseExtra: true,
     repeatDetailOnFirstDose: true,
@@ -1496,7 +1638,7 @@ const BUCYETO_MEDS: MedDef[] = [
     id: "busulfan-bucyeto",
     name: "Busulcan 60mg/10ml inj(Busulfan)",
     detail: "[MIV] <Mix> qd · miv over 3hrs",
-    solvent: NS_MIX,
+    solvent: NS500,
     suffix: "ov3h",
     days: [-7, -6, -5],
     sort: 10,
@@ -1519,7 +1661,7 @@ const BUCYETO_MEDS: MedDef[] = [
     id: "cyclophosphamide-bucyeto",
     name: "Endoxane 500mg inj(Cyclophosphamide)",
     detail: "[MIV] <Mix> · miv over 1hr",
-    solvent: D5W_MIX,
+    solvent: D5W200,
     suffix: "ov1h",
     days: [-3, -2],
     sort: 10,
@@ -1576,7 +1718,7 @@ const BUCYETO_MEDS: MedDef[] = [
     id: "granisetron-iv-bucyeto",
     name: "Kanitron 3mg/3mL inj (Granisetron)",
     detail: "3 mg [IV] qd",
-    solvent: NS_MIX,
+    solvent: NS50_MIV,
     days: [-7, -6, -5, -4, -3],
     sort: 5,
     firstDoseExtra: true,
@@ -1732,7 +1874,7 @@ const BUMEL_MEDS: MedDef[] = [
     id: "busulfan-bumel",
     name: "Busulcan 60mg/10ml inj(Busulfan)",
     detail: "[MIV] <Mix> qd · miv over 3hrs",
-    solvent: NS_MIX,
+    solvent: NS500,
     suffix: "ov3h",
     days: [-6, -5, -4],
     sort: 10,
@@ -1800,7 +1942,7 @@ const BUMEL_MEDS: MedDef[] = [
     id: "granisetron-iv-bumel",
     name: "Kanitron 3mg/3mL inj (Granisetron)",
     detail: "3 mg [IV] qd",
-    solvent: NS_MIX,
+    solvent: NS50_MIV,
     days: [-6, -5, -4, -3, -2],
     sort: 5,
     firstDoseExtra: true,
@@ -1836,17 +1978,18 @@ const BUMEL_MEDS: MedDef[] = [
   {
     id: "furosemide 10mg-bumel",
     name: "Lasix inj 20mg (Furosemide) 10mg",
-    detail: "10 mg [IVS] PRN · if 6hr u/o <1L",
-    tit: true,
-    days: [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3],
+    detail: "10 mg [IV] scheduled (D-6~D0)",
+    suffix: "UO>1L",
+    suffixEachTime: true,
+    days: [-6, -5, -4, -3, -2, -1, 0],
     sort: 85,
-    rule: { type: "fixed", times: [] },
+    rule: { type: "fixed", times: ["06:00"] },
   },
   {
     id: "urine-output-bumel",
-    name: "Check urine output and urine pH q 6hr",
+    name: "Check urine output q 6hr",
     detail: "if 6hr u/o <1L → furosemide 1A IV",
-    days: [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3],
+    days: [-6, -5, -4, -3, -2, -1, 0],
     sort: 86,
     rule: { type: "fixed", times: ["06:00", "12:00", "18:00"] },
   },
@@ -1876,7 +2019,7 @@ const BUMEL_MEDS: MedDef[] = [
     detail: "50 mg [MIV] <Mix> q24h",
     solvent: NS_MIX,
     continuous: true,
-    days: [-6, -5, -4, -3, -2, -1, 0],
+    days: [-6, -5, -4, -3, -2, -1, 0, 1],
     sort: 75,
     rule: { type: "mycamine" },
   },
@@ -1906,7 +2049,122 @@ const BUMEL_MEDS: MedDef[] = [
     sort: 1,
     rule: { type: "relative", ref: "stemcell-auto-bumel", offsetMin: 0 },
   },
+  {
+    id: "grasin-bumel",
+    name: "Grasin 300mcg/0.7mL PFS(Filgrastim)",
+    detail: "300 mcg(0.7 mL) [IV] x1",
+    bundleItems: [
+      {
+        name: "Grasin 150mcg/0.6mL PFS(Filgrastim)",
+        detail: "150 mcg(0.6 mL) [IV] x1",
+      },
+      {
+        name: "Dextrose 5% 50mL bag 중외",
+        detail: "1 bag [IV] x1",
+      },
+    ],
+    days: [1],
+    sort: 78,
+    rule: { type: "fixed", times: ["14:00"] },
+  },
   vitaminKOrder("bumel-vitk", [-6, 1]),
+]
+
+/* ============================================================ *
+ * buEAM (AutoSCT)
+ * ============================================================ */
+export const BUEAM_CYTARABINE_DAYS = [-4, -3] as const
+export const BUEAM_CYTARABINE_DURATION_MINUTES = 2 * HOUR_MINUTES
+export const BUEAM_MELPHALAN_DAY = -2
+export const BUEAM_MELPHALAN_DURATION_MINUTES = 30
+const BUEAM_DIURESIS_DAYS = [-6, -5, -4, -3, -2, -1, 0]
+
+const BUEAM_BUMEL_ORDER_OVERRIDES: Partial<Record<string, Partial<MedDef>>> = {
+  "busulfan-bumel": { days: [-6, -5] },
+  "levetiracetam-loading-bumel": {},
+  "levetiracetam-loading-500mg-bumel": {},
+  "levetiracetam-500mg-bumel": { days: [-5, -4] },
+  "melphalan-bumel": {
+    days: [BUEAM_MELPHALAN_DAY],
+    note: undefined,
+    rule: { type: "chemo", durationMin: BUEAM_MELPHALAN_DURATION_MINUTES, order: 10 },
+  },
+  "granisetron-iv-bumel": {},
+  "granisetron-po-bumel": {},
+  "hydration-high-bumel": {},
+  "hydration-low-bumel": { days: [1] },
+  "citopcin-bumel": {},
+  "mycamine-bumel": { days: [-6, -5, -4, -3, -2, -1, 0, 1] },
+  "stemcell-auto-bumel": {},
+  "stemcell-premed-bumel": {},
+}
+
+const BUEAM_MEDS: MedDef[] = [
+  ...BUMEL_MEDS.flatMap((med) => {
+    const overrides = BUEAM_BUMEL_ORDER_OVERRIDES[med.id]
+    if (!overrides) return []
+    const rule = med.rule.type === "relative"
+      ? { ...med.rule, ref: med.rule.ref.replace(/-bumel$/, "-bueam") }
+      : med.rule
+    return [{ ...med, id: med.id.replace(/-bumel$/, "-bueam"), rule, ...overrides }]
+  }),
+  ...BUCYETO_MEDS
+    .filter((med) => med.id === "furosemide 10mg-bucyeto" || med.id === "urine-output-bucyeto")
+    .map((med) => ({
+      ...med,
+      id: med.id.replace(/-bucyeto$/, "-bueam"),
+      detail: med.id === "furosemide 10mg-bucyeto" ? "10 mg [IV] scheduled (D-6~D0)" : med.detail,
+      days: BUEAM_DIURESIS_DAYS,
+    })),
+  {
+    id: "cytarabine-bueam",
+    name: "Cytarabine inj",
+    detail: "[MIV] <Mix> qd · over 2hrs",
+    solvent: D5W_MIX,
+    suffix: "ov2h",
+    days: [...BUEAM_CYTARABINE_DAYS],
+    sort: 10,
+    rule: { type: "chemo", durationMin: BUEAM_CYTARABINE_DURATION_MINUTES, order: 10 },
+  },
+  {
+    id: "etoposide-bueam",
+    name: "E.P.S 100mg/5ml inj(Etoposide)",
+    detail: "[MIV] <Mix> q12h · over 5hrs",
+    solvent: NS_MIX,
+    suffix: "ov5h",
+    suffixEachTime: true,
+    splitInfusion: { count: 2, intervalMin: 12 * HOUR_MINUTES, markDayOffset: true },
+    days: [...BUEAM_CYTARABINE_DAYS],
+    sort: 11,
+    rule: { type: "chemo", durationMin: 5 * HOUR_MINUTES, order: 20 },
+  },
+  {
+    id: "fluorometholone-bueam",
+    name: "Fluorometholone 0.1% eye drop",
+    detail: "2 drops · 4회/일",
+    days: [-6, -5, -4, -3, -2, -1, 0],
+    sort: 76,
+    rule: { type: "fixed", times: [] },
+  },
+  {
+    id: "grasin-bueam",
+    name: "Grasin 300mcg/0.7mL PFS(Filgrastim)",
+    detail: "300 mcg(0.7 mL) [IV] x1",
+    bundleItems: [
+      {
+        name: "Grasin 150mcg/0.6mL PFS(Filgrastim)",
+        detail: "150 mcg(0.6 mL) [IV] x1",
+      },
+      {
+        name: "Dextrose 5% 50mL bag 중외",
+        detail: "1 bag [IV] x1",
+      },
+    ],
+    days: [1],
+    sort: 78,
+    rule: { type: "fixed", times: ["14:00"] },
+  },
+  vitaminKOrder("bueam-vitk", [-6, 1]),
 ]
 
 /* ============================================================ *
@@ -1995,7 +2253,7 @@ const TBI_CY_MEDS: MedDef[] = [
     id: "granisetron-iv-tbi",
     name: "Kanitron 3mg/3mL inj (Granisetron)",
     detail: "3 mg [IV] qd · TBI antiemetic",
-    solvent: NS_MIX,
+    solvent: NS50_MIV,
     suffix: "단독",
     days: [-7, -6, -5, -4],
     sort: 5,
@@ -2017,7 +2275,7 @@ const TBI_CY_MEDS: MedDef[] = [
     id: "granisetron-iv-tbi-cy",
     name: "Kanitron 3mg/3mL inj (Granisetron)",
     detail: "3 mg [IV] qd",
-    solvent: NS_MIX,
+    solvent: NS50_MIV,
     days: [-3],
     sort: 5,
     firstDoseExtra: true,
@@ -2205,8 +2463,6 @@ const TBI_CY_MEDS: MedDef[] = [
     id: "tacrolimus-tbi-cy",
     name: "Prograf inj (Tacrolimus)",
     detail: "0.04 mg/kg/day [MIV]",
-    solvent: NS500,
-    suffix: "20ch",
     continuous: true,
     firstDoseExtra: true,
     repeatDetailOnFirstDose: true,
@@ -2342,6 +2598,368 @@ const TBI_CY_MEDS: MedDef[] = [
 ]
 
 /* ============================================================ *
+ * TBI / Fludarabine / Cyclophosphamide (Cord)
+ * ============================================================ */
+const TBI_FLU_CY_CORD_ORDER_DAYS = [-7, -6, -5, -4, -3, -2, -1, 0, 1]
+const TBI_FLU_CY_CORD_SUPPORT_DAYS = [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6]
+
+const TBI_FLU_CY_CORD_MEDS: MedDef[] = [
+  {
+    id: "fludarabine-tbi-flu-cy-cord",
+    name: "Fludara 50mg inj (Fludarabine)",
+    detail: "[MIV] <Mix> x1 · over 30mins",
+    solvent: NS100,
+    suffix: "ov30m",
+    days: [-6, -5, -4, -3, -2],
+    sort: 10,
+    rule: { type: "chemo", durationMin: 30, order: 10 },
+  },
+  {
+    id: "cyclophosphamide-tbi-flu-cy-cord",
+    name: "Endoxane 500mg inj(Cyclophosphamide)",
+    detail: "[MIV] <Mix> · miv over 2hours",
+    solvent: D5W200,
+    suffix: "ov2h",
+    days: [-6],
+    sort: 11,
+    rule: { type: "chemo", durationMin: 120, order: 20 },
+  },
+  {
+    id: "granisetron-iv-d6-tbi-flu-cy-cord",
+    name: "Kanitron 3mg/3mL inj (Granisetron)",
+    detail: "3 mg [IV] qd",
+    solvent: NS50_MIV,
+    days: [-6],
+    sort: 5,
+    firstDoseExtra: true,
+    rule: { type: "antiemetic-iv" },
+  },
+  {
+    id: "granisetron-iv-d3d2-tbi-flu-cy-cord",
+    name: "Kanitron 3mg/3mL inj (Granisetron)",
+    detail: "3 mg [IV] qd",
+    solvent: NS50_MIV,
+    days: [-3, -2],
+    sort: 5,
+    rule: { type: "antiemetic-iv" },
+  },
+  {
+    id: "granisetron-iv-d1-tbi-flu-cy-cord",
+    name: "Kanitron 3mg/3mL inj (Granisetron)",
+    detail: "3 mg [IV] qd",
+    solvent: NS50_MIV,
+    days: [-1],
+    sort: 5,
+    rule: { type: "fixed", times: ["11:00"] },
+  },
+  {
+    id: "aprepitant 125mg-tbi-flu-cy-cord",
+    name: "Emend 125mg cap (Aprepitant)",
+    detail: "1 cap [P.O] daily ut dict",
+    oral: true,
+    days: [-6],
+    sort: 6,
+    rule: { type: "pre-chemo", offsetMin: -60 },
+  },
+  {
+    id: "aprepitant 80mg-tbi-flu-cy-cord",
+    name: "Emend 80mg cap (Aprepitant)",
+    detail: "1 cap [P.O] daily ut dict",
+    oral: true,
+    days: [-5, -4],
+    sort: 6,
+    rule: { type: "fixed", times: ["08:00"] },
+  },
+  {
+    id: "dexamethasone 12mg-tbi-flu-cy-cord",
+    name: "Dexamethasone disodium phosphate 5mg/1mL inj 유한(Dexamethasone)",
+    detail: "12 mg(2.4 mL) [IV] <Mix> x1",
+    solvent: NS50,
+    suffix: "차",
+    days: [-6],
+    sort: 7,
+    rule: { type: "pre-chemo", offsetMin: -30 },
+  },
+  {
+    id: "mesna-tbi-flu-cy-cord",
+    name: "Uromitexan 400mg/4ml inj(Mesna)",
+    detail: "1000 mg [MIV] <Mix> q6hr",
+    solvent: NS50,
+    note: "Cyclophosphamide 시작 30분 전부터 q6hr ×4",
+    days: [-6],
+    sort: 20,
+    rule: { type: "mesna", ref: "cyclophosphamide-tbi-flu-cy-cord" },
+  },
+  {
+    id: "hydration-high-tbi-flu-cy-cord",
+    name: "Dextrose 5% & Na K2 1L bag(D5W/na77mEq/K20mEq)",
+    detail: "[IV] 3L/m²/day hydration",
+    sup: true,
+    days: [-6, -5],
+    sort: 80,
+    rule: { type: "hydration", rateCcHr: 125 },
+  },
+  {
+    id: "hydration-low-tbi-flu-cy-cord",
+    name: "Dextrose 5% & Na K2 1L bag(D5W/na77mEq/K20mEq)",
+    detail: "[IV] 1.5L/m²/day hydration · 이후 tapering",
+    sup: true,
+    days: [-4, -3, -2, -1, 0],
+    sort: 80,
+    rule: { type: "hydration", rateCcHr: 63 },
+  },
+  {
+    id: "furosemide 10mg-tbi-flu-cy-cord",
+    name: "Lasix inj 20mg (Furosemide) 10mg",
+    detail: "10 mg [IVS] scheduled (D-6); 이후 PRN",
+    suffix: "UO>1L",
+    suffixEachTime: true,
+    days: [-6],
+    sort: 85,
+    rule: { type: "fixed", times: ["06:00"] },
+  },
+  {
+    id: "urine-output-tbi-flu-cy-cord",
+    name: "Check urine output q 6hr",
+    detail: "if 6hr u/o <1L or <150mL/hr → furosemide 1A IVS",
+    days: [-6, -5, -4, -3, -2, -1, 0],
+    sort: 86,
+    rule: { type: "fixed", times: ["06:00", "12:00", "18:00"] },
+  },
+  {
+    id: "ekg-monitoring-tbi-flu-cy-cord",
+    name: "EKG monitoring",
+    detail: "",
+    days: [-6, -5, -4, -3, -2, -1, 0],
+    sort: 87,
+    rule: { type: "ekg-monitoring", ref: "cyclophosphamide-tbi-flu-cy-cord" },
+  },
+  {
+    id: "tbi-tbi-flu-cy-cord",
+    name: "Total Body Irradiation (TBI)",
+    detail: "200 cGy · Radiation treatment · send to TR with H-cath capped",
+    days: [-1],
+    sort: 10,
+    rule: { type: "fixed", times: ["00:00"] },
+  },
+  {
+    id: "tbi-premed-acetaminophen-tbi-flu-cy-cord",
+    name: "Tacenol ER 650mg tab_8hours(Acetaminophen)",
+    detail: "1 tab [P.O] · TBI premed",
+    oral: true,
+    holdFirstDose: true,
+    repeatDetailOnFirstDose: true,
+    noHoldLast: true,
+    noEndMark: true,
+    days: [-1],
+    sort: 1,
+    rule: { type: "fixed", times: ["16:00"] },
+  },
+  {
+    id: "tbi-premed-diazepam-tbi-flu-cy-cord",
+    name: "Diazepam 5mg tab(Diazepam)",
+    detail: "2 tab [P.O] · TBI premed",
+    oral: true,
+    controlled: true,
+    holdFirstDose: true,
+    repeatDetailOnFirstDose: true,
+    noHoldLast: true,
+    noEndMark: true,
+    days: [-1],
+    sort: 2,
+    rule: { type: "fixed", times: ["16:00"] },
+  },
+  {
+    id: "tbi-premed-hydrocortisone-tbi-flu-cy-cord",
+    name: "Cortisolu 100mg inj(Hydrocortisone)",
+    detail: "100 mg [IV] · TBI premed",
+    firstDoseExtra: true,
+    holdFirstDose: true,
+    repeatDetailOnFirstDose: true,
+    noHoldLast: true,
+    noEndMark: true,
+    days: [-1],
+    sort: 3,
+    rule: { type: "fixed", times: ["16:00"] },
+  },
+  {
+    id: "tbi-premed-metoclopramide-tbi-flu-cy-cord",
+    name: "Meckool 10mg/2ml inj(Metoclopramide)",
+    detail: "10 mg [IV] · TBI premed",
+    suffix: "ns50",
+    firstDoseExtra: true,
+    holdFirstDose: true,
+    repeatDetailOnFirstDose: true,
+    noHoldLast: true,
+    noEndMark: true,
+    days: [-1],
+    sort: 4,
+    rule: { type: "fixed", times: ["16:00"] },
+  },
+  {
+    id: "tbi-diazepam-prn-tbi-flu-cy-cord",
+    name: "Diazepam 10mg/2mL inj 삼진(Diazepam)",
+    detail: "",
+    controlled: true,
+    prnBadge: true,
+    days: [-1],
+    sort: 6,
+    rule: { type: "fixed", times: [] },
+  },
+  {
+    id: "stemcell-cord-tbi-flu-cy-cord",
+    name: "제대혈조혈모세포 주입술",
+    detail: "",
+    note: "At least 48 hours after the completion of chemotherapy",
+    days: [0],
+    sort: 1,
+    rule: { type: "fixed", times: ["14:00"] },
+  },
+  {
+    id: "bmt-monitoring-seoul-tbi-flu-cy-cord",
+    name: "BMT monitoring, pre-BMT test(STR), Donor",
+    detail: "Donor · [EDTA 6 mL] :서울시제대혈#00000",
+    days: [0],
+    sort: 2,
+    rule: { type: "fixed", times: ["초기"] },
+  },
+  {
+    id: "bmt-monitoring-donga-tbi-flu-cy-cord",
+    name: "BMT monitoring, pre-BMT test(STR), Donor",
+    detail: "Donor · [EDTA 6 mL] :동아대제대혈#00000",
+    days: [0],
+    sort: 3,
+    rule: { type: "fixed", times: ["초기"] },
+  },
+  {
+    id: "stemcell-cord-products-tbi-flu-cy-cord",
+    name: "서울시#00000 (CD34 ____ x 10^6/unit) / 동아대#00000 (CD34 ____ x 10^6/unit) 전량 주입",
+    detail: "",
+    days: [0],
+    sort: 4,
+    rule: { type: "fixed", times: ["14:00"] },
+  },
+  {
+    ...waterForIrrigationOrder("stemcell-water-irrigation-tbi-flu-cy-cord", 11),
+    sort: 5,
+  },
+  {
+    id: "stemcell-premed-tbi-flu-cy-cord",
+    name: "Chlorpheniramine maleate 4mg/2mL inj",
+    detail: "4 mg [IVS] x1 ",
+    suffix: "이식pre",
+    days: [0],
+    sort: 0,
+    rule: { type: "fixed", times: ["14:00"] },
+  },
+  {
+    id: "albumin-tbi-flu-cy-cord",
+    name: "Albumin 5% 250mL btl 녹십자",
+    detail: "1 btl [IV] x1",
+    days: [-1],
+    sort: 90,
+    rule: { type: "fixed", times: [] },
+  },
+  {
+    id: "volulyte-tbi-flu-cy-cord",
+    name: "VoluLYTE 6% 500ml inj(HES in acetated electrolyte)",
+    detail: "1 bag [IV] x1",
+    days: [-1],
+    sort: 91,
+    rule: { type: "fixed", times: [] },
+  },
+  {
+    id: "citopcin-tbi-flu-cy-cord",
+    name: "Citopcin 250mg tab (Ciprofloxacin)",
+    detail: "500 mg [P.O] bid q12h",
+    oral: true,
+    continuous: true,
+    days: TBI_FLU_CY_CORD_SUPPORT_DAYS,
+    sort: 70,
+    rule: { type: "oral", freq: "bid" },
+  },
+  {
+    id: "ursa-tbi-flu-cy-cord",
+    name: "Ursa 200mg tab (UDCA)",
+    detail: "200 mg [P.O] tid · VOD prophylaxis",
+    oral: true,
+    continuous: true,
+    days: TBI_FLU_CY_CORD_SUPPORT_DAYS,
+    sort: 71,
+    rule: { type: "oral", freq: "tid" },
+  },
+  {
+    id: "acyclovir-tbi-flu-cy-cord",
+    name: "진양Acyclovir 400mg tab",
+    detail: "400 mg [P.O] bid · HSV prophylaxis",
+    oral: true,
+    continuous: true,
+    days: [-7, ...TBI_FLU_CY_CORD_SUPPORT_DAYS],
+    sort: 72,
+    rule: { type: "oral", freq: "bid" },
+  },
+  {
+    id: "mycamine-tbi-flu-cy-cord",
+    name: "Mycamine 50mg inj (Micafungin)",
+    detail: "50 mg [MIV] <Mix> q24h",
+    solvent: NS100,
+    continuous: true,
+    days: TBI_FLU_CY_CORD_SUPPORT_DAYS,
+    sort: 75,
+    rule: { type: "mycamine" },
+  },
+  {
+    id: "letermovir-tbi-flu-cy-cord",
+    name: "Prevymis (Letermovir)",
+    detail: "480 mg [P.O] qd · D+7~D+100",
+    oral: true,
+    continuous: true,
+    noExtraOrder: true,
+    note: "CMV IgG(+)이고 D3(D2~D5) CMV PCR 음성인 경우만.",
+    days: [7],
+    sort: 76,
+    rule: { type: "fixed", times: ["08:00"] },
+  },
+  {
+    id: "tacrolimus-tbi-flu-cy-cord",
+    name: "Prograf 5mg/1mL inj(Tacrolimus)",
+    detail: "[MIV] x1",
+    continuous: true,
+    firstDoseExtra: true,
+    repeatDetailOnFirstDose: true,
+    days: [-1],
+    dailyFromStart: true,
+    sort: 40,
+    rule: { type: "fixed", times: ["09:00"] },
+  },
+  {
+    id: "mmf-tbi-flu-cy-cord",
+    name: "Myrept (Mycophenolate mofetil)",
+    detail: "[P.O] q12h wo",
+    oral: true,
+    continuous: true,
+    repeatDetailOnFirstDose: true,
+    days: [-1],
+    dailyFromStart: true,
+    sort: 41,
+    rule: { type: "fixed", times: ["10:00", "22:00"] },
+  },
+  {
+    id: "grasin-tbi-flu-cy-cord",
+    name: "Grasin 300mcg/0.7mL PFS(Filgrastim)",
+    detail: "300 mcg(0.7 mL) [IV] x1",
+    bundleItems: [
+      { name: "Grasin 150mcg/0.6mL PFS(Filgrastim)", detail: "150 mcg(0.6 mL) [IV] x1" },
+      { name: "Dextrose 5% 50mL bag 중외", detail: "1 bag [IV] x1" },
+    ],
+    days: [1],
+    sort: 78,
+    rule: { type: "fixed", times: ["14:00"] },
+  },
+  vitaminKOrder("vitk-tbi-flu-cy-cord", TBI_FLU_CY_CORD_ORDER_DAYS),
+]
+
+/* ============================================================ *
  * FC  (CAR-T lymphodepletion)
  * ============================================================ */
 const FC_MEDS: MedDef[] = [
@@ -2349,7 +2967,7 @@ const FC_MEDS: MedDef[] = [
     id: "fludarabine-fc",
     name: "Fludara 50mg inj (Fludarabine)",
     detail: " <Mix> · over 30min",
-    solvent: NS_MIX,
+    solvent: NS100,
     suffix: "ov30m",
     days: [-5, -4, -3],
     sort: 10,
@@ -2373,6 +2991,11 @@ const FC_MEDS: MedDef[] = [
     days: [1],
     sort: 20,
     rule: { type: "fixed", times: ["14:00"] },
+  },
+  {
+    ...waterForIrrigationOrder("stemcell-water-irrigation-fc", 11),
+    days: [1],
+    sort: 20.5,
   },
   {
     id: "chlorpheniramine-cell-infusion-fc",
@@ -2399,7 +3022,7 @@ const FC_MEDS: MedDef[] = [
     id: "granisetron-iv-fc",
     name: "Kanitron 3mg/3mL inj (Granisetron)",
     detail: "3 mg [IV] qd",
-    solvent: NS_MIX,
+    solvent: NS50_MIV,
     days: [-5, -4, -3],
     sort: 5,
     firstDoseExtra: true,
@@ -2451,6 +3074,265 @@ const FC_MEDS: MedDef[] = [
     sort: 72,
     rule: { type: "oral", freq: "qd" },
   },
+  {
+    id: "actemra-400mg-fc",
+    name: "Actemra 400mg inj(Tocilizumab)",
+    detail: "1 vial [IV] x1",
+    days: [-1],
+    sort: 98,
+    rule: { type: "fixed", times: [] },
+  },
+  {
+    id: "actemra-200mg-fc",
+    name: "Actemra 200mg inj(Tocilizumab)",
+    detail: "1 vial [IV] x1",
+    days: [-1],
+    sort: 99,
+    rule: { type: "fixed", times: [] },
+  },
+]
+
+/* ============================================================ *
+ * BuFluMel (Cord)
+ * ============================================================ */
+const BUFLUMEL_CONDITIONING_DAYS = [-7, -6, -5, -4, -3, -2]
+export const BUFLUMEL_MELPHALAN_DAYS = [-3, -2] as const
+const BUFLUMEL_SUPPORT_DAYS = [...BUFLUMEL_CONDITIONING_DAYS, -1, 0]
+
+const BUFLUMEL_MEDS: MedDef[] = [
+  {
+    id: "fludarabine-buflumel",
+    name: "Fludara 50mg inj (Fludarabine)",
+    detail: "[MIV] <Mix> x1 · over 1hr",
+    solvent: NS_MIX,
+    suffix: "ov1h",
+    days: BUFLUMEL_CONDITIONING_DAYS,
+    sort: 10,
+    rule: { type: "chemo", durationMin: 60, order: 10 },
+  },
+  {
+    id: "busulfan-buflumel",
+    name: "Busulcan 60mg/10ml inj (Busulfan)",
+    detail: "[MIV] <Mix> qd · over 3hrs",
+    solvent: NS500,
+    suffix: "ov3h",
+    days: [-7, -6, -5, -4],
+    sort: 11,
+    rule: { type: "chemo", durationMin: 180, order: 20 },
+  },
+  {
+    id: "levetiracetam-loading-buflumel",
+    name: "Keppra 1g tab(Levetiracetam)",
+    detail: "1 tab [P.O] x1 · Busulfan 3hrs before",
+    oral: true,
+    holdMainOrder: true,
+    noHoldFirstDose: true,
+    repeatDetailOnFirstDose: true,
+    days: [-7],
+    sort: 55,
+    rule: {
+      type: "relative",
+      ref: "busulfan-buflumel",
+      offsetMin: -180,
+      roundDownToHour: true,
+    },
+  },
+  {
+    id: "levetiracetam-loading-500mg-buflumel",
+    name: "Keppra 500mg tab(Levetiracetam)",
+    detail: "1 tab [P.O] x1 · Busulfan 3hrs before",
+    oral: true,
+    noHoldLast: true,
+    noEndMark: true,
+    noHoldFirstDose: true,
+    repeatDetailOnFirstDose: true,
+    days: [-7],
+    sort: 56,
+    rule: {
+      type: "relative",
+      ref: "busulfan-buflumel",
+      offsetMin: -180,
+      roundDownToHour: true,
+    },
+  },
+  {
+    id: "levetiracetam-500mg-buflumel",
+    name: "Keppra 500mg tab(Levetiracetam)",
+    detail: "500 mg [P.O] bid · GFR <30이면 250mg bid",
+    oral: true,
+    noExtraOrder: true,
+    noHoldLast: true,
+    noHoldFirstDose: true,
+    days: [-6, -5, -4, -3],
+    sort: 57,
+    rule: { type: "fixed", times: ["08:00", "20:00"] },
+  },
+  {
+    id: "melphalan-buflumel",
+    name: "Megval 50mg inj (Melphalan)",
+    detail: "[MIV] <Mix> · over 45min · 용해즉시투여",
+    solvent: NS_MIX,
+    suffix: "얼차ov45m",
+    days: [...BUFLUMEL_MELPHALAN_DAYS],
+    sort: 12,
+    rule: { type: "chemo", durationMin: 45, order: 20 },
+  },
+  {
+    id: "hydration-buflumel",
+    name: "Dextrose 5% & Na K2 1L bag (NaK2V)",
+    detail: "[IV] 1.5 L/m²/day · Melphalan -6시간~+12시간 3 L/m²/day",
+    sup: true,
+    days: [...BUFLUMEL_CONDITIONING_DAYS, -1],
+    sort: 80,
+    rule: { type: "fixed", times: [] },
+  },
+  {
+    id: "stemcell-cord-buflumel",
+    name: "제대혈조혈모세포 주입술",
+    detail: "",
+    note: "At least 48 hours after the completion of chemotherapy",
+    days: [0],
+    sort: 1,
+    rule: { type: "fixed", times: ["14:00"] },
+  },
+  {
+    id: "bmt-monitoring-seoul-buflumel",
+    name: "BMT monitoring, pre-BMT test(STR), Donor",
+    detail: "Donor · [EDTA 6 mL] :서울시제대혈#00000",
+    days: [0],
+    sort: 2,
+    rule: { type: "fixed", times: ["초기"] },
+  },
+  {
+    id: "bmt-monitoring-donga-buflumel",
+    name: "BMT monitoring, pre-BMT test(STR), Donor",
+    detail: "Donor · [EDTA 6 mL] :동아대제대혈#00000",
+    days: [0],
+    sort: 3,
+    rule: { type: "fixed", times: ["초기"] },
+  },
+  {
+    id: "stemcell-cord-products-buflumel",
+    name: "서울시#00000 (CD34 ____ x 10^6/unit) / 동아대#00000 (CD34 ____ x 10^6/unit) 전량 주입",
+    detail: "",
+    days: [0],
+    sort: 4,
+    rule: { type: "fixed", times: ["14:00"] },
+  },
+  {
+    ...waterForIrrigationOrder("stemcell-water-irrigation-buflumel", 11),
+    sort: 5,
+  },
+  {
+    id: "stemcell-premed-buflumel",
+    name: "Chlorpheniramine maleate 4mg/2mL inj",
+    detail: "4 mg [IVS] x1 ",
+    suffix: "이식pre",
+    days: [0],
+    sort: 0,
+    rule: { type: "fixed", times: ["14:00"] },
+  },
+  {
+    id: "albumin-buflumel",
+    name: "Albumin 5% 250mL btl 녹십자",
+    detail: "1 btl [IV] x1",
+    days: [-1],
+    sort: 2,
+    rule: { type: "fixed", times: [] },
+  },
+  {
+    id: "volulyte-buflumel",
+    name: "VoluLYTE 6% 500ml inj(HES in acetated electrolyte)",
+    detail: "1 bag [IV] x1",
+    days: [-1],
+    sort: 3,
+    rule: { type: "fixed", times: [] },
+  },
+  {
+    id: "citopcin-buflumel",
+    name: "Citopcin 250mg tab (Ciprofloxacin)",
+    detail: "500 mg [P.O] bid q12h",
+    note: "",
+    continuous: true,
+    oral: true,
+    days: BUFLUMEL_SUPPORT_DAYS,
+    sort: 70,
+    rule: { type: "oral", freq: "bid" },
+  },
+  {
+    id: "ursa-buflumel",
+    name: "Ursa 200mg tab (UDCA)",
+    detail: "1 tab [P.O] tid",
+    continuous: true,
+    oral: true,
+    days: BUFLUMEL_SUPPORT_DAYS,
+    sort: 71,
+    rule: { type: "oral", freq: "tid" },
+  },
+  {
+    id: "mycamine-buflumel",
+    name: "Mycamine 50mg inj (Micafungin)",
+    detail: "50 mg [MIV] <Mix> q24h",
+    solvent: NS100,
+    continuous: true,
+    days: BUFLUMEL_SUPPORT_DAYS,
+    sort: 75,
+    rule: { type: "mycamine" },
+  },
+  {
+    id: "acyclovir-buflumel",
+    name: "진양Acyclovir 400mg tab",
+    detail: "400 mg [P.O] bid",
+    continuous: true,
+    oral: true,
+    days: BUFLUMEL_SUPPORT_DAYS,
+    sort: 72,
+    rule: { type: "oral", freq: "bid" },
+  },
+  vitaminKOrder("vitk-buflumel", [-7, 0]),
+  {
+    id: "granisetron-iv-buflumel",
+    name: "Kanitron 3mg/3mL inj(Granisetron)      3 mg(3 mL)  [IV]   x1",
+    detail: "3 mg [IV] qd",
+    solvent: NS50_MIV,
+    days: BUFLUMEL_CONDITIONING_DAYS,
+    sort: 5,
+    firstDoseExtra: true,
+    rule: { type: "antiemetic-iv" },
+  },
+  {
+    id: "granisetron-po-buflumel",
+    name: "Kanitron tab 1mg (Granisetron)",
+    detail: "[P.O] · IV와 동일 성분 투여",
+    oral: true,
+    days: [-1, 0],
+    sort: 5,
+    rule: { type: "fixed", times: ["08:00"] },
+  },
+  {
+    id: "tacrolimus-buflumel",
+    name: "Prograf 5mg/1mL inj(Tacrolimus)",
+    detail: "[MIV] x1",
+    continuous: true,
+    firstDoseExtra: true,
+    repeatDetailOnFirstDose: true,
+    days: [-1],
+    dailyFromStart: true,
+    sort: 40,
+    rule: { type: "fixed", times: ["09:00"] },
+  },
+  {
+    id: "mmf-buflumel",
+    name: "Myrept (Mycophenolate mofetil)",
+    detail: "[P.O] q12h wo",
+    oral: true,
+    continuous: true,
+    repeatDetailOnFirstDose: true,
+    days: [-1],
+    dailyFromStart: true,
+    sort: 41,
+    rule: { type: "fixed", times: ["10:00", "22:00"] },
+  },
 ]
 
 /* ============================================================ *
@@ -2459,40 +3341,203 @@ const FC_MEDS: MedDef[] = [
 const REGIMEN_MEDS: Record<string, MedDef[]> = {
   thiobucy: THIOBUCY_MEDS,
   hdmel: HDMEL_MEDS,
-  buflubatg: BUFLUBATG_MEDS,
+  [BUFLU_ATG_MAC_ID]: BUFLU_ATG_MAC_MEDS,
+  [BUFLU_ATG_RIC_ID]: BUFLU_ATG_RIC_MEDS,
   "buflu-ptcy": BUFLU_PTCY_MEDS,
   bucyeto: BUCYETO_MEDS,
   bumel: BUMEL_MEDS,
+  [BUEAM_ID]: BUEAM_MEDS,
   "tbi-cy": TBI_CY_MEDS,
+  buflumel: BUFLUMEL_MEDS,
+  [TBI_FLU_CY_CORD_ID]: TBI_FLU_CY_CORD_MEDS,
   fc: FC_MEDS,
 }
 
+function alloProductLabOrder(
+  id: string,
+  name: string,
+  detail: string,
+  donorType: Exclude<ScheduleSettings["donorType"], null>,
+  sort: number,
+): MedDef {
+  return {
+    id,
+    name,
+    detail,
+    days: donorType === "related" ? [-1, 0] : [0],
+    donorType,
+    sort,
+    rule: { type: "fixed", times: ["초기"] },
+  }
+}
+
+/** Allo 공여자 product lab 오더. 혈연은 D-1·D0, 비혈연은 D0에 표시한다. */
+const ALLO_PRODUCT_LAB_MEDS: MedDef[] = [
+  // 혈연 공여자 (sibling product lab)
+  {
+    ...alloProductLabOrder(
+      "product-lab-related-abo-rh",
+      "ABO/Rh Type & Antibody Screening(자동화)",
+      "[EDTA 6 mL] :product",
+      "related",
+      100,
+    ),
+    note: "연속 채집일 경우 ABO는 첫 채집일에만 시행",
+  },
+  {
+    ...alloProductLabOrder(
+      "product-lab-related-cbc",
+      "CBC(Differential count 제외,24H가능)",
+      "[EDTA BLD] :product",
+      "related",
+      101,
+    ),
+    note: "D-1 채집일 경우 D-1 product lab 오더 필요",
+  },
+  {
+    ...alloProductLabOrder(
+      "product-lab-related-wbc-differential",
+      "WBC Differential count(검사24시간가능)",
+      "[EDTA BLD] :product",
+      "related",
+      102,
+    ),
+      note: "D-1 채집일 경우 D-1 product lab 오더 필요",
+  },
+  {
+    ...alloProductLabOrder(
+      "product-lab-related-t-cell-subset",
+      "T cell subset panel(CD3,CD4,CD8)",
+      "[EDTA BLD] :product",
+      "related",
+      103,
+    ),
+      note: "D-1 채집일 경우 D-1 product lab 오더 필요",
+  },
+  {
+    ...alloProductLabOrder(
+      "product-lab-related-cd34",
+      "CD34 absolute count(PBSC)",
+      "[EDTA CD34] :product",
+      "related",
+      104,
+    ),
+      note: "D-1 채집일 경우 D-1 product lab 오더 필요",
+  },
+
+  // 비혈연 공여자 (KMDP product lab) — ABO/Rh를 가장 위에 표시한다.
+  {
+    ...alloProductLabOrder(
+      "product-lab-unrelated-abo-rh",
+      "ABO/Rh Type & Antibody Screening(자동화)",
+      "[EDTA 6 mL] :KMDP#000000 (성별/나이)",
+      "unrelated",
+      100,
+    ),
+    note: "연속 채집일 경우 ABO는 첫 채집일에만 시행",
+  },
+  {
+    ...alloProductLabOrder(
+      "product-lab-unrelated-cbc",
+      "CBC(Differential count 제외,24H가능)",
+      "[EDTA BLD] :product",
+      "unrelated",
+      101,
+    ),
+    note: "D-1 채집일 경우 D-1 product lab 오더 필요",
+  },
+  {
+    ...alloProductLabOrder(
+      "product-lab-unrelated-wbc-differential",
+      "WBC Differential count(검사24시간가능)",
+      "[EDTA BLD] :product",
+      "unrelated",
+      102,
+    ),
+    note: "D-1 채집일 경우 D-1 product lab 오더 필요",
+  },
+  {
+    ...alloProductLabOrder(
+      "product-lab-unrelated-cd34",
+      "CD34 absolute count(PBSC)",
+      "[EDTA CD34] :product",
+      "unrelated",
+      103,
+    ),
+    note: "D-1 채집일 경우 D-1 product lab 오더 필요",
+  },
+  {
+    ...alloProductLabOrder(
+      "product-lab-unrelated-t-cell-subset",
+      "T cell subset panel(CD3,CD4,CD8)",
+      "[EDTA BLD] :product",
+      "unrelated",
+      104,
+    ),
+    note: "D-1 채집일 경우 D-1 product lab 오더 필요",
+  },
+  {
+    ...alloProductLabOrder(
+      "product-lab-unrelated-igm-anti-a",
+      "IgM Anti-A titer (실온) 2mL 이상",
+      "[EDTA 6 mL] :KMDP#000000 (성별/나이)",
+      "unrelated",
+      105,
+    ),
+    note: "D-1 채집일 경우 D-1 product lab 오더 필요",
+  },
+  {
+    ...alloProductLabOrder(
+      "product-lab-unrelated-igm-anti-b",
+      "IgM Anti-B titer(실온) 2mL 이상",
+      "[EDTA 6 mL] :KMDP#000000 (성별/나이)",
+      "unrelated",
+      106,
+    ),
+    note: "D-1 채집일 경우 D-1 product lab 오더 필요",
+  },
+  {
+    ...alloProductLabOrder(
+      "product-lab-unrelated-bmt-monitoring",
+      "BMT monitoring, pre-BMT test(STR), Donor",
+      "Donor · [EDTA 6 mL] :KMDP#000000 (성별/나이)",
+      "unrelated",
+      107,
+    ),
+    note: "D-1 채집일 경우 D-1 product lab 오더 필요",
+  },
+]
+
 /** Auto 레지멘 공통 D0 오더 */
 const AUTO_D0_MEDS: MedDef[] = [
-  {
-    id: "stemcell-water-irrigation-auto-d0",
-    name: "Water for Irrigation 1L 중외",
-    detail: "10 btl [Apply] ut dict daily ",
-    days: [0],
-    sort: 2,
-    rule: { type: "fixed", times: [] },
-  },
+  waterForIrrigationOrder("stemcell-water-irrigation-auto-d0", 11),
 ]
 
 function medsForRegimen(regimenId: string): MedDef[] | null {
   const meds = REGIMEN_MEDS[regimenId]
   if (!meds) return null
-  const allMeds = isAutoRegimen(regimenId) ? [...meds, ...AUTO_D0_MEDS] : [...meds]
+  const isAllo = isAlloRegimen(regimenId)
+  const allMeds = [
+    ...meds,
+    ...(isAutoRegimen(regimenId) ? AUTO_D0_MEDS : []),
+    ...(isAllo ? ALLO_PRODUCT_LAB_MEDS : []),
+  ]
   const allOrderDays = [
     ...new Set(allMeds.flatMap((med) => med.days)),
   ].sort((a, b) => a - b)
-  const hasVitaminK = allMeds.some((med) => med.name.startsWith("Vitamin K1"))
 
-  // Vit. K는 레지멘별 개별 날짜 목록과 무관하게 모든 오더 날짜에 항상 표시한다.
-  if (!hasVitaminK) return [...allMeds, vitaminKOrder("vitk", allOrderDays)]
-  return allMeds.map((med) =>
-    med.name.startsWith("Vitamin K1") ? { ...med, days: allOrderDays } : med,
-  )
+  return allMeds.map((med) => {
+    // 레지멘에 정의된 Vit. K 오더만 모든 오더 날짜에 표시한다.
+    const withVitaminKDays = med.name.startsWith("Vitamin K1")
+      ? { ...med, days: allOrderDays }
+      : med
+    const isContinuousAlloSupport =
+      isAllo && /^(citopcin|acyclovir|ursa|mycamine)(?:-|$)/.test(med.id)
+
+    return isContinuousAlloSupport
+      ? { ...withVitaminKDays, dailyFromStart: true }
+      : withVitaminKDays
+  })
 }
 
 /**
@@ -2525,12 +3570,16 @@ export function getOrderDaysForRegimen(regimenId: string | null): number[] {
   meds.forEach((m) => m.days.forEach((d) => set.add(d)))
   const days = [...set].sort((a, b) => a - b)
   if (regimenId === "bucyeto") return days.filter((day) => day <= 0)
+  if (regimenId === BUEAM_ID) return days.filter((day) => day <= 1)
   if (regimenId === "bumel") {
     return days.filter((day) => day !== 2 && day !== 3 && day !== 7)
   }
-  if (regimenId === "buflubatg") return days.filter((day) => day !== 4)
+  if (isBufluAtgRegimen(regimenId)) return days.filter((day) => day !== 4)
   if (regimenId === "buflu-ptcy") return days.filter((day) => day !== 1 && day !== 2)
   if (regimenId === "tbi-cy") return days.filter((day) => TBI_CY_ORDER_DAYS.includes(day))
+  if (regimenId === TBI_FLU_CY_CORD_ID) {
+    return days.filter((day) => TBI_FLU_CY_CORD_ORDER_DAYS.includes(day))
+  }
   return days
 }
 
@@ -2644,13 +3693,21 @@ export function getChemoStartMinutesForDay(
   return Math.max(11 * 60, cursor)
 }
 
+function isClockTime(value: string): boolean {
+  const match = /^(\d{2}):(\d{2})$/.exec(value)
+  if (!match) return false
+  const hour = Number(match[1])
+  const minute = Number(match[2])
+  return hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59
+}
+
 function overrideMinute(
   overrides: OrderTimeOverrides,
   day: number,
   medId: string,
 ): number | undefined {
   const value = overrides[`${day}:${medId}`]?.[0]
-  return value ? toMinutes(value) : undefined
+  return value && isClockTime(value) ? toMinutes(value) : undefined
 }
 
 function scheduleChemo(
@@ -2681,7 +3738,7 @@ function scheduleChemo(
     const override = overrideMinute(overrides, day, m.id)
     if (m.rule.type === "select" || m.rule.type === "procedure") {
       at[m.id] = override ?? toMinutes(m.rule.defaultTime)
-    } else if (m.rule.type === "fixed" && m.rule.times[0]) {
+    } else if (m.rule.type === "fixed" && m.rule.times[0] && isClockTime(m.rule.times[0])) {
       at[m.id] = override ?? toMinutes(m.rule.times[0])
     }
   }
@@ -2695,6 +3752,11 @@ function scheduleChemo(
       ? at[selectedChemo.id]!
       : startMin
   return { at, firstStart }
+}
+
+function formatTimeWithDayOffset(minute: number): string {
+  const dayMarker = minute >= DAY_MINUTES ? "(익일)" : minute < 0 ? "(전일)" : ""
+  return `${fromMinutes(minute)}${dayMarker}`
 }
 
 function resolveTimes(
@@ -2712,9 +3774,9 @@ function resolveTimes(
     case "chemo":
       if (med.splitInfusion) {
         const start = anchors[med.id] ?? firstChemo
-        return Array.from({ length: med.splitInfusion.count }, (_, i) =>
-          fromMinutes(start + i * med.splitInfusion!.intervalMin),
-        )
+        const { count, intervalMin, markDayOffset } = med.splitInfusion
+        const formatTime = markDayOffset ? formatTimeWithDayOffset : fromMinutes
+        return Array.from({ length: count }, (_, i) => formatTime(start + i * intervalMin))
       }
       return [fromMinutes(anchors[med.id] ?? firstChemo)]
     case "select":
@@ -2739,8 +3801,7 @@ function resolveTimes(
         const absolute = rule.roundDownToHour
           ? Math.floor(rawAbsolute / 60) * 60
           : rawAbsolute
-        const dayMarker = absolute >= DAY_MINUTES ? "(익일)" : absolute < 0 ? "(전일)" : ""
-        return `${fromMinutes(absolute)}${dayMarker}`
+        return formatTimeWithDayOffset(absolute)
       })
     }
     case "mesna": {
@@ -2764,7 +3825,7 @@ function resolveTimes(
       const firstMedicationDay = Math.min(...med.days)
       const isAfterFirstMedicationDay = day > firstMedicationDay
       const initialChemoStart = getChemoStartTime(settings)
-      const keepLateSchedule = initialChemoStart === "16:30" || initialChemoStart === "17:30"
+      const keepLateSchedule = isLateChemoStart(initialChemoStart)
       const useRegularSchedule = isAfterFirstChemoDay && !keepLateSchedule
       const isLateBidProphylaxis =
         keepLateSchedule &&
@@ -2791,7 +3852,14 @@ function resolveTimes(
       return [getQdOralTime(settings, rule.base)]
     }
     case "mycamine":
-      if (med.id === "mycamine-batg" && day > Math.min(...med.days)) {
+      if (
+        (med.id === "mycamine-batg" ||
+          med.id === "mycamine-bueam" ||
+          med.id === "mycamine-bumel" ||
+          med.id === "mycamine-ptcy" ||
+          med.id === "mycamine-tbi-cy") &&
+        day > Math.min(...med.days)
+      ) {
         return ["16:00"]
       }
       return [getMycamineTime(settings)]
@@ -2849,10 +3917,26 @@ export function getOrderMedsForDay(
 
   const dayList = days && days.length > 0 ? days : getOrderDaysForRegimen(regimenId)
   const firstChemoDay = getFirstChemoDay(regimenId)
+  const usesBuEamLateStartLogic = regimenId === BUEAM_ID || regimenId === "bumel"
+  const isLateStartFirstDayWithoutConsent =
+    usesBuEamLateStartLogic &&
+    day === firstChemoDay &&
+    settings.consentReceived === false
+  const isEarlyNoConsentStart =
+    settings.noConsentStart === "13:00" || settings.noConsentStart === "13:30"
   const todays = all.filter(
     (m) =>
-      m.days.includes(day) &&
-      (m.donorType == null || m.donorType === settings.donorType),
+      (m.dailyFromStart ? day >= Math.min(...m.days) : m.days.includes(day)) &&
+      (m.donorType == null || m.donorType === settings.donorType) &&
+      !(
+        isLateStartFirstDayWithoutConsent &&
+        (m.id === "furosemide 10mg-bueam" || m.id === "furosemide 10mg-bumel")
+      ) &&
+      !(
+        isLateStartFirstDayWithoutConsent &&
+        !isEarlyNoConsentStart &&
+        (m.id === "urine-output-bueam" || m.id === "urine-output-bumel")
+      ),
   )
   const rawStart = getChemoStartMinutesForDay(regimenId, day, dayList, settings)
   // mesna / M-pred / dexamethasone <Mix> 오더가 있는 날은 그 오더를 11:00 에 두고
@@ -2873,10 +3957,29 @@ export function getOrderMedsForDay(
     .sort((a, b) => (a.sort ?? 50) - (b.sort ?? 50))
     .map((m) => {
       const sortedDays = m.days.slice().sort((x, y) => x - y)
+      const defaultTimes =
+        isLateStartFirstDayWithoutConsent &&
+        isEarlyNoConsentStart &&
+        (m.id === "urine-output-bueam" || m.id === "urine-output-bumel")
+          ? ["18:00"]
+          : resolveTimes(
+              m,
+              anchors,
+              firstStart,
+              settings,
+              day,
+              firstChemoDay,
+              dayList,
+              timelineSettings,
+            )
       return {
         id: m.id,
         name: m.name,
-        detail: m.detail,
+        detail:
+          (m.id === "tacrolimus-buflumel" || m.id === "tacrolimus-tbi-flu-cy-cord") &&
+          day === sortedDays[0]
+          ? `${m.detail} · loading dose (${formatDay(day)})`
+          : m.detail,
         suffix: m.suffix,
         suffixEachTime: m.suffixEachTime,
         note: m.note,
@@ -2921,16 +4024,7 @@ export function getOrderMedsForDay(
             m.noEndMark !== true &&
             day === sortedDays[sortedDays.length - 1]),
         scheduleKind: displayKind(m),
-        defaultTimes: resolveTimes(
-          m,
-          anchors,
-          firstStart,
-          settings,
-          day,
-          firstChemoDay,
-          dayList,
-          timelineSettings,
-        ),
+        defaultTimes,
         timeOptions:
           m.rule.type === "select" || m.rule.type === "procedure"
             ? m.rule.options

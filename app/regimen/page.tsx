@@ -68,7 +68,7 @@ export default function RegimenConfirmPage() {
       <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
         <div className="no-print mb-6 flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h2 className="text-balance text-xl font-semibold text-foreground">레지멘 확인</h2>
+            <h2 className="text-balance text-xl font-semibold text-foreground">레지멘 용량 확인</h2>
             <p className="mt-1 text-sm text-muted-foreground">
               {patient.name ? `${patient.name} · ` : ""}
               {regimen.label} · 빨간 값은 자동 계산치입니다. 용량 텍스트를 더블클릭하면 수정할 수 있습니다.
@@ -176,6 +176,7 @@ function RegimenLineRow({
     checkbox,
     checkboxRight,
     printHidden,
+    inlineSegments,
   } = line
 
   if (kind === "spacer") return <div className="h-3" aria-hidden="true" />
@@ -197,7 +198,8 @@ function RegimenLineRow({
       {/* 본문: 체크박스와 항상 같은 줄에서 시작 */}
       <p
         className={cn(
-          "not-italic flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1 leading-relaxed text-ocs-text",
+          "not-italic min-w-0 flex-1 leading-relaxed text-ocs-text",
+          !inlineSegments && "flex flex-wrap items-baseline gap-x-1",
           indentClass,
           kind === "title" && "mb-1 text-base font-bold text-ocs-header",
           kind === "section" && "mt-1 text-sm text-ocs-highlight",

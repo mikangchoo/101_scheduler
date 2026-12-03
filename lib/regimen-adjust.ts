@@ -1,8 +1,7 @@
 // lib/regimen-adjust.ts
-import type { CalcResult } from "@/lib/calc"
-import { round } from "@/lib/calc"
+import { getBuFluMelHydrationRates, getCordMmfDoseMg, round, type CalcResult } from "@/lib/calc"
 import type { RenderLine, Segment } from "@/lib/regimen-render"
-import { isAutoRegimen } from "@/lib/regimens"
+import { isAlloRegimen, isAutoRegimen, isCordRegimen } from "@/lib/regimens"
 
 /**
  * 레지멘 확인창 표시 규칙 (체크박스 위치 / 계산값 / 우측 주석)을
@@ -15,6 +14,8 @@ export interface AdjustedLine extends RenderLine {
   idRight?: string
   /** 인쇄 시 숨김 (화면에만 표시) */
   printHidden?: boolean
+  /** 세그먼트를 한 문장으로 배치하고 단어 단위로 줄바꿈 */
+  inlineSegments?: boolean
 }
 
 function n(v: number, decimals = 0): string {
@@ -185,6 +186,10 @@ export function adjustRegimenLines(rawLines: RenderLine[], opts: AdjustOptions):
   const { regimenId, calc } = opts
   const isPtCy = regimenId === "buflu-ptcy"
   const isAuto = isAutoRegimen(regimenId)
+  const isAllo = isAlloRegimen(regimenId)
+  const isCord = isCordRegimen(regimenId)
+  const isCordBuFluMel = regimenId === "buflumel"
+  const cordHydrationRates = isCordBuFluMel ? getBuFluMelHydrationRates(calc.bsa) : undefined
   const gcsfStart = isPtCy ? "D5~" : "D1~"
 
   const lines = ensureAutoIvigLine(rawLines, regimenId)
@@ -250,10 +255,31 @@ export function adjustRegimenLines(rawLines: RenderLine[], opts: AdjustOptions):
       if (!Number.isFinite(perKg) || perKg < 60) line.annotation = undefined
     }
 
-    /* 7. G-CSF: 계산값 삭제 + 시작일 빨간 글씨 */
+    if (isCordBuFluMel && line.id === "melphalan-buflumel") {
+      line.annotation = "얼음/차광"
+    }
+    if (isCord && (line.id === "mmf-buflumel" || line.id === "mmf-tbi-flu-cy-cord")) {
+      const doseMg = getCordMmfDoseMg(calc.tbw)
+      const { text: _drop, ...rest } = line
+      line = {
+        ...rest,
+        inlineSegments: true,
+        segments: [...toSegments(line), { text: `\u00a0${n(doseMg)}\u00a0mg`, red: true }],
+      }
+    }
+
+    /* 7. G-CSF: 시작일은 빨간 글씨로 표시하고 Auto/Allo 확인창은 총량 계산값을 숨김 */
     if (/G-CSF/.test(text) && !/G-CSF\s*600\s*ug/i.test(text)) {
-      line.annotation = undefined
-      line = appendRed(line, `  ${gcsfStart}`)
+      const segments = toSegments(line)
+      const displaySegments = isAuto || isAllo
+        ? segments.filter((segment) => !segment.red && segment.text.trim() !== "=")
+        : segments
+      const { text: _drop, ...rest } = line
+      line = {
+        ...rest,
+        annotation: undefined,
+        segments: [...displaySegments, { text: `  ${gcsfStart}`, red: true }],
+      }
     }
 
     /* 8-1. CsA / Tacrolimus 계산값 */
@@ -268,12 +294,36 @@ export function adjustRegimenLines(rawLines: RenderLine[], opts: AdjustOptions):
     if (text.includes("1.5L/day D+5 – D+7")) {
       line.annotation = `${n(1500 / 24, 1)} ch`
     }
+    if (cordHydrationRates && line.id === "hydration-baseline-buflumel") {
+      line.annotation = `${n(cordHydrationRates.baselineRateCcHr, 0)} ch`
+    } else if (cordHydrationRates && line.id === "hydration-melphalan-window-buflumel") {
+      line.annotation = `${n(cordHydrationRates.boostRateCcHr, 0)} ch`
+    }
 
     /* 8-3. ATG 1.5 / 2.5 mg/kg/day 계산값 */
-    const atgMatch = text.match(/^\s*(1\.5|2\.5) mg\/kg\/day for/)
+    const atgMatch = text.match(/^\s*(1\.5|2\.5)\s*mg\/kg\/day for/)
     if (atgMatch) {
       const perKg = Number.parseFloat(atgMatch[1])
       line = appendRed(line, `  = ${n(perKg * calc.tbw, 1)} mg`)
+    }
+
+    /* 9. Allo와 Cord 확인창의 CMV PCR 시행일만 빨간 글씨로 표시 */
+    if ((isAllo || isCord) && line.text) {
+      const cmvPcrDate = line.text.match(
+        /^(.*CMV IgG \(\+\)(?: & |이면서 ))D0( (?:CMV PCR negative\b|시행한 CMV PCR이 negative인 경우).*)$/,
+      )
+      if (cmvPcrDate) {
+        const [, beforeDate, afterDate] = cmvPcrDate
+        const { text: _drop, ...rest } = line
+        line = {
+          ...rest,
+          segments: [
+            { text: beforeDate },
+            { text: "D3(D2~D5)", red: true },
+            { text: afterDate },
+          ],
+        }
+      }
     }
 
     return line

@@ -47,7 +47,7 @@ export default function RegimenSelectPage() {
                 aria-selected={active}
                 onClick={() => setCategoryId(c.id)}
                 className={cn(
-                  "rounded-lg border px-5 py-2.5 text-sm font-medium transition-colors",
+                  "whitespace-nowrap rounded-lg border px-3 py-2.5 text-sm font-medium transition-colors sm:px-5",
                   active
                     ? "border-primary bg-primary text-primary-foreground"
                     : "border-border bg-card text-foreground hover:bg-muted",

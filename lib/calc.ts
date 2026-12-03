@@ -59,6 +59,28 @@ export function computeCalc(input: PatientInput): CalcResult {
   return { bsa, ibw, tbw, abw25, busulfanWeight }
 }
 
+/** Cord BuFluMel의 BSA 기준 수액 속도 (cc/hr). */
+export function getBuFluMelHydrationRates(bsa: number) {
+  return {
+    baselineRateCcHr: Math.round((1500 * bsa) / 24),
+    boostRateCcHr: Math.round((3000 * bsa) / 24),
+  }
+}
+
+/** 화면의 Melphalan 용량과 같은 소수점 첫째 자리에서 용매량(mL)을 선택한다. */
+export function getCordMelphalanSolventVolume(doseMg: number): 150 | 500 | undefined {
+  if (!Number.isFinite(doseMg) || doseMg <= 0) return undefined
+  return round(doseMg, 1) < 75 ? 150 : 500
+}
+
+export const CORD_MMF_DOSE_MG_KG = 15
+export const CORD_MMF_MAX_DOSE_MG = 1_000
+
+/** 용량 확인창과 오더가 공통으로 사용하는 MMF 1회 계산값(mg). */
+export function getCordMmfDoseMg(weightKg: number): number {
+  return round(Math.min(weightKg * CORD_MMF_DOSE_MG_KG, CORD_MMF_MAX_DOSE_MG), 0)
+}
+
 export function round(value: number, decimals: number): number {
   const f = Math.pow(10, decimals)
   return Math.round(value * f) / f
