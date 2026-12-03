@@ -44,7 +44,7 @@ export const REGIMEN_CATEGORIES: RegimenCategory[] = [
     id: "cord",
     label: "Cord",
     regimens: [
-      { id: "buflumel", label: "BuFluMEL", available: true, hasBusulfan: true },
+      { id: "buflumel", label: "BuFluMel", available: true, hasBusulfan: true },
       { id: TBI_FLU_CY_CORD_ID, label: "TBI-Flu/Cy", available: true, hasBusulfan: false },
     ],
   },

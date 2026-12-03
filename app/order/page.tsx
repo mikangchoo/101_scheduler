@@ -13,6 +13,7 @@ import {
   isAlloRegimen,
   isAutoRegimen,
   isBufluAtgRegimen,
+  isCordRegimen,
 } from "@/lib/regimens"
 import { computeCalc, isValidPatient } from "@/lib/calc"
 import { formatDay, getOrderDaysForRegimen, getPullLimitMin } from "@/lib/order-schedule"
@@ -101,7 +102,9 @@ export default function OrderPage() {
 
   const prnTimes = useMemo(() => {
     if (!window_) return {}
-    const infusionTime = regimenId === "fc" ? null : isAutoRegimen(regimenId) ? "14:00" : "17:00"
+    const infusionTime = regimenId === "fc"
+      ? null
+      : isAutoRegimen(regimenId) || isCordRegimen(regimenId) ? "14:00" : "17:00"
     return getPrnTimes(
       day,
       window_.meds,
@@ -348,13 +351,17 @@ function RegimenTextRow({ line }: { line: RenderLine }) {
   if (kind === "spacer") return <div className="h-2" aria-hidden="true" />
 
   const text = line.segments ? line.segments.map((s) => s.text).join("") : (line.text ?? "")
+  if (/^={3,}$/.test(text.trim())) {
+    return <hr className="mx-3 my-2 border-0 border-t border-ocs-border" />
+  }
+
   const indent = line.indent ?? 0
 
   return (
     <div className="flex flex-col items-start gap-0.5 px-3 py-[1px] sm:flex-row sm:gap-3">
       <p
         className={cn(
-          "min-w-0 flex-1 italic leading-relaxed",
+          "w-full min-w-0 flex-1 break-words italic leading-relaxed sm:w-auto",
           indent === 2 ? "pl-8" : indent === 1 ? "pl-4" : "",
           kind === "title" && "text-[13px] font-bold text-ocs-header",
           kind === "section" && "text-[12px] font-bold text-ocs-highlight/80",

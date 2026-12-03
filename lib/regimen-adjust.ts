@@ -10,6 +10,8 @@ import { isAlloRegimen, isAutoRegimen, isCordRegimen } from "@/lib/regimens"
 export interface AdjustedLine extends RenderLine {
   /** 문장 끝(인라인)에 체크박스 표시 */
   checkboxRight?: boolean
+  /** 지정한 세그먼트 바로 뒤에 우측 체크박스를 배치한다. */
+  checkboxAfterSegment?: number
   /** 문장 끝 체크박스 전용 id (좌측 체크박스와 독립 토글) */
   idRight?: string
   /** 인쇄 시 숨김 (화면에만 표시) */
@@ -189,7 +191,7 @@ export function adjustRegimenLines(rawLines: RenderLine[], opts: AdjustOptions):
   const isAllo = isAlloRegimen(regimenId)
   const isCord = isCordRegimen(regimenId)
   const isCordBuFluMel = regimenId === "buflumel"
-  const cordHydrationRates = isCordBuFluMel ? getBuFluMelHydrationRates(calc.bsa) : undefined
+  const cordHydrationRates = isCordBuFluMel ? getBuFluMelHydrationRates(calc.dosingBsa) : undefined
   const gcsfStart = isPtCy ? "D5~" : "D1~"
 
   const lines = ensureAutoIvigLine(rawLines, regimenId)
@@ -240,6 +242,17 @@ export function adjustRegimenLines(rawLines: RenderLine[], opts: AdjustOptions):
     if (includesAny(text, RIGHT_CHECKBOX)) {
       line.checkboxRight = true
       line.idRight = line.idRight ?? `right-cb-${i}`
+    }
+
+    if (line.id === "mtx" || line.id === "tbi-cy-mtx") {
+      const followupIndex = line.segments?.findIndex((segment) =>
+        /\(D3,\s*D6\)/.test(segment.text),
+      ) ?? -1
+      if (followupIndex >= 0) {
+        line.checkboxRight = true
+        line.checkboxAfterSegment = followupIndex
+        line.idRight = `${line.id}-d3d6`
+      }
     }
 
     /* 5. Thiotepa / ATG → Filter (빨간 글씨, 우측 정렬) */

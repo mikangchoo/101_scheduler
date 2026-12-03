@@ -6,7 +6,7 @@ import { ArrowLeft, ArrowRight, Printer } from "lucide-react"
 import { StepHeader } from "@/components/step-header"
 import { useFlow } from "@/contexts/flow-context"
 import { findRegimen } from "@/lib/regimens"
-import { computeCalc, isValidPatient } from "@/lib/calc"
+import { computeCalc, formatRegimenBsa, isValidPatient } from "@/lib/calc"
 import { buildRegimenLines, type Segment } from "@/lib/regimen-render"
 import { adjustRegimenLines, type AdjustedLine } from "@/lib/regimen-adjust"
 import type { DoseKey } from "@/lib/dose-overrides"
@@ -147,7 +147,7 @@ function PatientHeaderLines({
     <div className="text-right text-sm leading-snug text-ocs-text">
       <div>Actual BWT {formatPatientNumber(calc.tbw)} kg</div>
       {showAbw && <div>ABW 25 {formatPatientNumber(calc.abw25)} kg</div>}
-      <div>BSA {formatPatientNumber(calc.bsa)} m²</div>
+      <div>BSA: {formatRegimenBsa(calc)}</div>
     </div>
   )
 }
@@ -175,6 +175,7 @@ function RegimenLineRow({
     indent = 0,
     checkbox,
     checkboxRight,
+    checkboxAfterSegment,
     printHidden,
     inlineSegments,
   } = line
@@ -208,12 +209,21 @@ function RegimenLineRow({
         )}
       >
         {segments ? (
-          segments.map((seg, i) => <SegmentView key={i} seg={seg} onDoseChange={onDoseChange} />)
+          segments.map((seg, i) =>
+            checkboxRight && i === checkboxAfterSegment ? (
+              <span key={i} className="inline-flex max-w-full items-baseline gap-x-1">
+                <SegmentView seg={seg} onDoseChange={onDoseChange} />
+                <CheckBox checked={checkedRight} onToggle={onToggleRight} />
+              </span>
+            ) : (
+              <SegmentView key={i} seg={seg} onDoseChange={onDoseChange} />
+            ),
+          )
         ) : (
           <span>{text}</span>
         )}
         {/* 문장 끝 인라인 체크박스 (예: H2 blocker or PPI) */}
-        {checkboxRight && (
+        {checkboxRight && checkboxAfterSegment == null && (
           <CheckBox checked={checkedRight} onToggle={onToggleRight} className="ml-1" />
         )}
       </p>

@@ -1,6 +1,7 @@
 import {
   CORD_MMF_DOSE_MG_KG,
   CORD_MMF_MAX_DOSE_MG,
+  formatRegimenBsa,
   getCordMelphalanSolventVolume,
   round,
   type CalcResult,
@@ -91,7 +92,7 @@ function gcsfLine(c: CalcResult, dose: Doses, prefix = ""): RenderLine {
       { text: `${prefix}G-CSF ` },
       { text: d(perM2), dose: { key: "gcsf_ug_m2", unit: "ug/m²" } },
       { text: " = " },
-      { text: `${n(perM2 * c.bsa, 0)} ug`, red: true },
+      { text: `${n(perM2 * c.dosingBsa, 0)} ug`, red: true },
       { text: " (or 450 ug) S.Q or MIVs (보험기준상 ANC 3000까지 투여 가능)" },
     ],
     italic: true,
@@ -145,11 +146,11 @@ function busulfanFluidLine(busulfanMg: number, note: string): RenderLine {
  * ------------------------------------------------------------------ */
 function buildThioBuCy(c: CalcResult, dose: Doses): RenderLine[] {
   const busulfanMgNum = dose.busulfan_mg_kg * c.busulfanWeight
-  const thiotepaMg = n(dose.thiotepa_mg_m2 * c.bsa, 1)
+  const thiotepaMg = n(dose.thiotepa_mg_m2 * c.dosingBsa, 1)
   const busulfanMg = n(busulfanMgNum, 0)
   const cycloMg = n(dose.cyclo_mg_kg * c.tbw, 0)
-  const hyd3 = n((3000 * c.bsa) / 24, 0)
-  const hyd15 = n((1500 * c.bsa) / 24, 0)
+  const hyd3 = n((3000 * c.dosingBsa) / 24, 0)
+  const hyd15 = n((1500 * c.dosingBsa) / 24, 0)
   const cycloHasIce = dose.cyclo_mg_kg >= 60
 
   return [
@@ -240,13 +241,6 @@ function buildThioBuCy(c: CalcResult, dose: Doses): RenderLine[] {
       id: "tbc-furosemide",
     },
     {
-      text: "check urine output q 6 hr, if 6hr u/o < 1L or 150ml/hr, furosemide 1A ivs",
-      indent: 2,
-      italic: true,
-      checkbox: true,
-      id: "tbc-uo",
-    },
-    {
       id: "ekg-monitoring-thiobucy",
       text: "ECG monitor & CK/LD level (D-3 – D1)",
       indent: 2,
@@ -266,7 +260,7 @@ function buildThioBuCy(c: CalcResult, dose: Doses): RenderLine[] {
  * HDMEL — High dose Melphalan
  * ------------------------------------------------------------------ */
 function buildHDMEL(c: CalcResult, dose: Doses): RenderLine[] {
-  const melMg = n(dose.melphalan_mg_m2 * c.bsa, 1)
+  const melMg = n(dose.melphalan_mg_m2 * c.dosingBsa, 1)
 
   return [
     { text: "High dose Melphalan Conditioning for AutoSCT", kind: "title" },
@@ -339,11 +333,11 @@ function buildHDMEL(c: CalcResult, dose: Doses): RenderLine[] {
 function buildBufluATGMac(c: CalcResult, dose: Doses): RenderLine[] {
   const busulfanMgNum = dose.busulfan_mg_kg * c.busulfanWeight
   const busulfanMg = n(busulfanMgNum, 0)
-  const fluMg = n(dose.fludarabine_mg_m2 * c.bsa, 0)
+  const fluMg = n(dose.fludarabine_mg_m2 * c.dosingBsa, 0)
   const atgMg = n(dose.atg_mg_kg * c.tbw, 1)
   const mpredMg = n(dose.mpred_mg_kg * c.tbw, 0)
-  const mtxD1 = n(dose.mtx_mg_m2 * c.bsa, 1)
-  const mtxD36 = n(10 * c.bsa, 1)
+  const mtxD1 = n(dose.mtx_mg_m2 * c.dosingBsa, 1)
+  const mtxD36 = n(10 * c.dosingBsa, 1)
   const csaMg = n(dose.csa_mg_kg * c.tbw, 1)
   const tacMg = n(dose.tacrolimus_mg_kg_day * c.tbw, 2)
 
@@ -494,7 +488,7 @@ function buildBufluATGMac(c: CalcResult, dose: Doses): RenderLine[] {
       checkbox: true,
       id: "ae-batg-iv",
     },
-    { text: "D-2, D-1  Serotonin antagonist PO (IV와 동일 제제 투여)", indent: 1, italic: true },
+    { id: "granisetron-po-batg", text: "D-2, D-1  Serotonin antagonist PO (IV와 동일 제제 투여)", indent: 1, italic: true },
     { text: "prn) lorazepam 0.5-2mg IV q4-6h OR metoclopramide 10mg IV q8h, olanzapine[D] 5~10mg po", indent: 1, italic: true },
     { text: "※ olanzapine 투여 시 metoclopramide 병용 금기", indent: 1, italic: true },
     { text: "※ regimen상 steroid 투여되면 중복해서 투여하지 않아도 됨", indent: 1, italic: true },
@@ -560,13 +554,13 @@ function buildBufluATGMac(c: CalcResult, dose: Doses): RenderLine[] {
 function buildBufluATGRic(c: CalcResult, dose: Doses): RenderLine[] {
   const busulfanMgNum = dose.busulfan_mg_kg * c.busulfanWeight
   const busulfanMg = n(busulfanMgNum, 0)
-  const fluMg = n(dose.fludarabine_mg_m2 * c.bsa, 0)
+  const fluMg = n(dose.fludarabine_mg_m2 * c.dosingBsa, 0)
   const atgMg = n(dose.atg_mg_kg * c.tbw, 1)
   const mpredMg = n(dose.mpred_mg_kg * c.tbw, 0)
   const csaMg = n(dose.csa_mg_kg * c.tbw, 1)
   const tacMg = n(dose.tacrolimus_mg_kg_day * c.tbw, 2)
-  const mtxD1 = n(dose.mtx_mg_m2 * c.bsa, 1)
-  const mtxD36 = n(10 * c.bsa, 1)
+  const mtxD1 = n(dose.mtx_mg_m2 * c.dosingBsa, 1)
+  const mtxD36 = n(10 * c.dosingBsa, 1)
 
   return [
     { text: "Busulfan/Fludarabine/ATG (RIC); Bu2Flu-ATG or “BuFluATG7”", kind: "title" },
@@ -756,7 +750,7 @@ function buildBufluATGRic(c: CalcResult, dose: Doses): RenderLine[] {
       italic: true,
       checkbox: true,
     },
-    { text: "D-2,D-1 serotonin antagonist PO (IV와 동일 제제 투여)", indent: 1, italic: true },
+    { id: "granisetron-po-batg", text: "D-2,D-1 serotonin antagonist PO (IV와 동일 제제 투여)", indent: 1, italic: true },
     { text: "prn) lorazepam 0.5-2mg IV q4-6h OR metoclopramide 10mg IV q8h, olanzapine[D] 5~10mg po", indent: 1, italic: true },
     { text: "※olanzapine 투여 시 metoclopramide 병용 금기", indent: 1, italic: true },
     { text: "※regimen상 steroid 투여되면중복해서투여하지않아도됨", indent: 1, italic: true },
@@ -862,11 +856,11 @@ function buildBufluATGRic(c: CalcResult, dose: Doses): RenderLine[] {
 function buildBufluPTCy(c: CalcResult, dose: Doses): RenderLine[] {
   const busulfanMgNum = dose.busulfan_mg_kg * c.busulfanWeight
   const busulfanMg = n(busulfanMgNum, 0)
-  const fluMg = n(dose.fludarabine_mg_m2 * c.bsa, 0)
+  const fluMg = n(dose.fludarabine_mg_m2 * c.dosingBsa, 0)
   const condCycloMg = n(dose.conditioning_cyclo_mg_kg * c.tbw, 0)
   const ptcyMg = n(dose.ptcy_mg_kg * c.tbw, 0)
   const mmfMg = n(dose.mmf_mg_kg * c.tbw, 0)
-  const hyd3 = n((3000 * c.bsa) / 24, 0)
+  const hyd3 = n((3000 * c.dosingBsa) / 24, 0)
   const csaMg = n(dose.csa_mg_kg * c.tbw, 1)
   const tacMg = n(dose.tacrolimus_mg_kg_day * c.tbw, 2)
 
@@ -937,7 +931,7 @@ function buildBufluPTCy(c: CalcResult, dose: Doses): RenderLine[] {
     { text: "D-3, -2  for 2 days", indent: 1, italic: true },
     { text: "with hydration D5WNa77K20(NaK2V)", indent: 1, italic: true },
     {
-      text: "(NS 125ch: from D-3, D-2, then tapering)",
+      text: "(D5NK2 125ch: from D-3, D-2, then tapering)",
       indent: 2,
       italic: true,
       checkbox: true,
@@ -1088,7 +1082,7 @@ function buildBufluPTCy(c: CalcResult, dose: Doses): RenderLine[] {
       checkbox: true,
       id: "ae-ptcy-iv",
     },
-    { text: "D-1~D0  Serotonin antagonist PO (IV와 동일 제제 투여)", indent: 1, italic: true },
+    { id: "granisetron-po-ptcy", text: "D-1~D0  Serotonin antagonist PO (IV와 동일 제제 투여)", indent: 1, italic: true },
     {
       id: "ae-ptcy-post-iv",
       text: "D+3  Aprepitant 125mg po qd + Serotonin antagonist IV",
@@ -1129,11 +1123,11 @@ function buildBufluPTCy(c: CalcResult, dose: Doses): RenderLine[] {
  * ------------------------------------------------------------------ */
 function buildBuCyEto(c: CalcResult, dose: Doses): RenderLine[] {
   const busulfanMgNum = dose.busulfan_mg_kg * c.busulfanWeight
-  const etoposideMgNum = dose.etoposide_mg_m2 * c.bsa
+  const etoposideMgNum = dose.etoposide_mg_m2 * c.dosingBsa
   const etoposideBagMg = etoposideMgNum / 2
   const cycloMgNum = dose.cyclo_mg_kg * c.tbw
-  const hydrationHigh = (dose.hydration_ml_m2_day * c.bsa) / 24
-  const hydrationLow = (dose.hydration_taper_ml_m2_day * c.bsa) / 24
+  const hydrationHigh = (dose.hydration_ml_m2_day * c.dosingBsa) / 24
+  const hydrationLow = (dose.hydration_taper_ml_m2_day * c.dosingBsa) / 24
 
   return [
     { text: "BuCyEto Conditioning for AutoSCT", kind: "title" },
@@ -1330,10 +1324,10 @@ function buildBuCyEto(c: CalcResult, dose: Doses): RenderLine[] {
  * ------------------------------------------------------------------ */
 function buildBuMel(c: CalcResult, dose: Doses): RenderLine[] {
   const busulfanMgNum = dose.busulfan_mg_kg * c.busulfanWeight
-  const melphalanMgNum = dose.melphalan_mg_m2 * c.bsa
-  const reducedMelphalanMg = 50 * c.bsa
-  const hydrationHigh = (dose.hydration_ml_m2_day * c.bsa) / 24
-  const hydrationLow = (dose.hydration_taper_ml_m2_day * c.bsa) / 24
+  const melphalanMgNum = dose.melphalan_mg_m2 * c.dosingBsa
+  const reducedMelphalanMg = 50 * c.dosingBsa
+  const hydrationHigh = (dose.hydration_ml_m2_day * c.dosingBsa) / 24
+  const hydrationLow = (dose.hydration_taper_ml_m2_day * c.dosingBsa) / 24
 
   return [
     { text: "BuMel Conditioning for AutoSCT", kind: "title" },
@@ -1522,11 +1516,11 @@ function buildBuMel(c: CalcResult, dose: Doses): RenderLine[] {
  * ------------------------------------------------------------------ */
 function buildBuEam(c: CalcResult, dose: Doses): RenderLine[] {
   const busulfanMg = dose.busulfan_mg_kg * c.busulfanWeight
-  const etoposideMg = dose.etoposide_mg_m2 * c.bsa
-  const cytarabineMg = dose.cytarabine_mg_m2 * c.bsa
-  const melphalanMg = dose.melphalan_mg_m2 * c.bsa
-  const hydrationHigh = (dose.hydration_ml_m2_day * c.bsa) / 24
-  const hydrationLow = (dose.hydration_taper_ml_m2_day * c.bsa) / 24
+  const etoposideMg = dose.etoposide_mg_m2 * c.dosingBsa
+  const cytarabineMg = dose.cytarabine_mg_m2 * c.dosingBsa
+  const melphalanMg = dose.melphalan_mg_m2 * c.dosingBsa
+  const hydrationHigh = (dose.hydration_ml_m2_day * c.dosingBsa) / 24
+  const hydrationLow = (dose.hydration_taper_ml_m2_day * c.dosingBsa) / 24
 
   return [
     { text: "BuEAM Conditioning for AutoSCT", kind: "title" },
@@ -1537,7 +1531,7 @@ function buildBuEam(c: CalcResult, dose: Doses): RenderLine[] {
     },
     {
       kind: "sub",
-      segments: [{ text: "BSA: " }, { text: `${formatPatientNumber(c.bsa)} m2`, red: true }],
+      segments: [{ text: "BSA: " }, { text: `${formatRegimenBsa(c)}`, red: true }],
     },
     { text: "", kind: "spacer" },
 
@@ -1708,12 +1702,12 @@ function buildBuEam(c: CalcResult, dose: Doses): RenderLine[] {
  * ------------------------------------------------------------------ */
 function buildTbiCy(c: CalcResult, dose: Doses): RenderLine[] {
   const cycloMgNum = dose.cyclo_mg_kg * c.tbw
-  const hydrationHigh = (dose.hydration_ml_m2_day * c.bsa) / 24
-  const hydrationLow = (dose.hydration_taper_ml_m2_day * c.bsa) / 24
+  const hydrationHigh = (dose.hydration_ml_m2_day * c.dosingBsa) / 24
+  const hydrationLow = (dose.hydration_taper_ml_m2_day * c.dosingBsa) / 24
   const csaMg = dose.csa_mg_kg * c.tbw
   const tacrolimusMg = dose.tacrolimus_mg_kg_day * c.tbw
-  const mtxD1Mg = dose.mtx_mg_m2 * c.bsa
-  const mtxFollowupMg = dose.mtx_followup_mg_m2 * c.bsa
+  const mtxD1Mg = dose.mtx_mg_m2 * c.dosingBsa
+  const mtxFollowupMg = dose.mtx_followup_mg_m2 * c.dosingBsa
   const atgMg = dose.atg_mg_kg * c.tbw
   const atgSolventMl = atgMg * 2
   const mpredMg = dose.mpred_mg_kg * c.tbw
@@ -2164,7 +2158,7 @@ function buildCordBuFluMel(c: CalcResult, dose: Doses): RenderLine[] {
   // 엑셀 용매량을 문서에 명시된 희석 부피와 최소 농도 조건으로 검증한다.
   const hasBusulfanVolume = busulfanVolume != null &&
     busulfanVolume >= 200 && busulfanVolume <= 500 && busulfanMg / busulfanVolume >= 0.5
-  const melphalanMg = dose.melphalan_mg_m2 * c.bsa
+  const melphalanMg = dose.melphalan_mg_m2 * c.dosingBsa
   const melphalanSolventVolume = getCordMelphalanSolventVolume(melphalanMg)
 
   return [
@@ -2179,7 +2173,7 @@ function buildCordBuFluMel(c: CalcResult, dose: Doses): RenderLine[] {
       checkbox: true,
       segments: [
         { text: "Fludarabine " },
-        { text: `${n(dose.fludarabine_mg_m2 * c.bsa, 1)} mg`, red: true },
+        { text: `${n(dose.fludarabine_mg_m2 * c.dosingBsa, 1)} mg`, red: true },
         { text: " (" },
         { text: d(dose.fludarabine_mg_m2), dose: { key: "fludarabine_mg_m2", unit: "mg/m2" } },
         { text: ") miv over 1 hour" },
@@ -2339,10 +2333,10 @@ function buildCordBuFluMel(c: CalcResult, dose: Doses): RenderLine[] {
  * TBI / Fludarabine / Cyclophosphamide — cord blood transplantation
  * ------------------------------------------------------------------ */
 function buildCordTbiFluCy(c: CalcResult, dose: Doses): RenderLine[] {
-  const fludarabineMg = dose.fludarabine_mg_m2 * c.bsa
+  const fludarabineMg = dose.fludarabine_mg_m2 * c.dosingBsa
   const cyclophosphamideMg = dose.cyclo_mg_kg * c.tbw
-  const hydrationHigh = (dose.hydration_ml_m2_day * c.bsa) / 24
-  const hydrationLow = (dose.hydration_taper_ml_m2_day * c.bsa) / 24
+  const hydrationHigh = (dose.hydration_ml_m2_day * c.dosingBsa) / 24
+  const hydrationLow = (dose.hydration_taper_ml_m2_day * c.dosingBsa) / 24
   const tacrolimusMg = dose.tacrolimus_mg_kg_day * c.tbw
 
   return [
@@ -2545,8 +2539,8 @@ function buildCordTbiFluCy(c: CalcResult, dose: Doses): RenderLine[] {
  * FC — Fludarabine / Cyclophosphamide for Kymriah
  * ------------------------------------------------------------------ */
 function buildFc(c: CalcResult, dose: Doses): RenderLine[] {
-  const fludarabineMg = dose.fludarabine_mg_m2 * c.bsa
-  const cycloMg = dose.cyclo_mg_m2 * c.bsa
+  const fludarabineMg = dose.fludarabine_mg_m2 * c.dosingBsa
+  const cycloMg = dose.cyclo_mg_m2 * c.dosingBsa
 
   return [
     { text: "FC conditioning for kymriah (DLBCL)", kind: "title" },
@@ -2699,7 +2693,7 @@ function patientSummary(c: CalcResult, showAbw = true): RenderLine[] {
     })
   }
   lines.push({
-    segments: [{ text: "BSA: " }, { text: `${formatPatientNumber(c.bsa)} m²`, red: true }],
+    segments: [{ text: "BSA: " }, { text: `${formatRegimenBsa(c)}`, red: true }],
     kind: "sub",
   })
   return lines

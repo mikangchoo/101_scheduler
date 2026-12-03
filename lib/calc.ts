@@ -10,6 +10,8 @@ export interface PatientInput {
 export interface CalcResult {
   /** Body surface area (m2), rounded to 2 decimals */
   bsa: number
+  /** BSA used for drug doses and hydration rates (m²). */
+  dosingBsa: number
   /** Ideal body weight (kg) */
   ibw: number
   /** Total (actual) body weight (kg) */
@@ -48,6 +50,8 @@ export function computeABW25(ibw: number, tbw: number): number {
   return ibw + 0.25 * (tbw - ibw)
 }
 
+const MAX_DOSING_BSA = 2
+
 export function computeCalc(input: PatientInput): CalcResult {
   const { heightCm, weightKg, sex } = input
   const bsa = computeBSA(heightCm, weightKg)
@@ -56,7 +60,13 @@ export function computeCalc(input: PatientInput): CalcResult {
   const abw25 = computeABW25(ibw, tbw)
   // actual < ABW25 → use actual; actual > ABW25 → use ABW25  (i.e. the smaller)
   const busulfanWeight = Math.min(tbw, abw25)
-  return { bsa, ibw, tbw, abw25, busulfanWeight }
+  const dosingBsa = Math.min(bsa, MAX_DOSING_BSA)
+  return { bsa, dosingBsa, ibw, tbw, abw25, busulfanWeight }
+}
+
+export function formatRegimenBsa(calc: CalcResult): string {
+  const capNote = calc.bsa > calc.dosingBsa ? " (capping 2.0 적용)" : ""
+  return `${calc.bsa.toFixed(2)} m²${capNote}`
 }
 
 /** Cord BuFluMel의 BSA 기준 수액 속도 (cc/hr). */

@@ -219,8 +219,9 @@ function waterForIrrigationOrder(id: string, bottles: number): MedDef {
 
 export function getHydrationTimes(rateCcHr: number): string[] {
   if (!Number.isFinite(rateCcHr) || rateCcHr <= 0) return []
+  if (rateCcHr === 125) return ["00:00", "08:00", "16:00"]
   // 1 bag = 1000mL. 잔량과 관계없이 정시에 교환하며 매일 00:00부터 다시 계산한다.
-  // 210ch 이하는 200ch 기준(5시간), 211ch 이상은 4시간 간격으로 교환한다.
+  // 그 외 속도는 210ch 이하 5시간, 210ch 초과 4시간 간격으로 교환한다.
   const intervalHours = rateCcHr <= 210 ? 5 : 4
   return Array.from(
     { length: Math.ceil(24 / intervalHours) },
@@ -688,6 +689,7 @@ const THIOBUCY_MEDS: MedDef[] = [
     id: "thiotepa",
     name: "Tepadina 100mg inj (Thiotepa)",
     detail: "[IV] <Mix> x1 · miv over 60min",
+    note: "Thiotepa 전용 필터 사용 - 첫날 필터 3개 청구",
     solvent: NS500,
     suffix: "F/ov1h",
     days: [-8, -7, -6],
@@ -708,6 +710,7 @@ const THIOBUCY_MEDS: MedDef[] = [
     id: "levetiracetam 1g",
     name: "Keppra 1g tab(Levetiracetam)",
     detail: "[P.O] · Sz prophylaxis",
+    note: "busulfan 3~4시간전 투약",
     oral: true,
     noHoldFirstDose: true,
     days: [-5],
@@ -718,6 +721,7 @@ const THIOBUCY_MEDS: MedDef[] = [
     id: "levetiracetam 500mg",
     name: "Keppra 500mg tab(Levetiracetam)",
     detail: "[P.O] · Sz prophylaxis",
+    note: "busulfan 3~4시간전 투약",
     oral: true,
     noHoldLast: true,
     noEndMark: true,
@@ -730,7 +734,7 @@ const THIOBUCY_MEDS: MedDef[] = [
   {
     id: "levetiracetam 500mg-maintenance",
     name: "Keppra 500mg tab(Levetiracetam)",
-    detail: "1 tab [P.O] bid · Sz prophylaxis",
+    detail: "1 tab [P.O] bid · GFR <30이면 250mg bid",
     oral: true,
     noExtraOrder: true,
     noHoldLast: true,
@@ -832,19 +836,11 @@ const THIOBUCY_MEDS: MedDef[] = [
     id: "furosemide 10mg-thiobucy",
     name: "Lasix inj 20mg (Furosemide) 10mg",
     detail: "10 mg [IV] scheduled (D-3~D0)",
-    suffix: "UO>1L",
+    suffix: "BWT확인후",
     suffixEachTime: true,
     days: [-3, -2, -1, 0],
     sort: 85,
-    rule: { type: "fixed", times: ["06:00"] },
-  },
-  {
-    id: "urine-output-thiobucy",
-    name: "Check urine output q 6hr",
-    detail: "if 6hr u/o <1L or <150mL/hr → furosemide 1A IVS",
-    days: [-3, -2, -1, 0],
-    sort: 86,
-    rule: { type: "fixed", times: ["06:00", "12:00", "18:00"] },
+    rule: { type: "fixed", times: ["08:00"] },
   },
   {
     id: "ekg-monitoring-thiobucy",
@@ -860,7 +856,7 @@ const THIOBUCY_MEDS: MedDef[] = [
     detail: "500 mg [P.O] bid q12h",
     oral: true,
     continuous: true,
-    days: [-8, -7, -6, -5, -4, -3, -2, -1, 0],
+    days: [-8, -7, -6, -5, -4, -3, -2, -1, 0, 1],
     sort: 70,
     rule: { type: "oral", freq: "bid" },
   },
@@ -870,7 +866,7 @@ const THIOBUCY_MEDS: MedDef[] = [
     detail: "1 tab [P.O] tid",
     oral: true,
     continuous: true,
-    days: [-7, -6, -5, -4, -3, -2, -1, 0],
+    days: [-7, -6, -5, -4, -3, -2, -1, 0, 1],
     sort: 71,
     rule: { type: "oral", freq: "tid" },
   },
@@ -880,7 +876,7 @@ const THIOBUCY_MEDS: MedDef[] = [
     detail: "50 mg [MIV] <Mix> q24h",
     solvent: NS100,
     continuous: true,
-    days: [-8, -7, -6, -5, -4, -3, -2, -1, 0],
+    days: [-8, -7, -6, -5, -4, -3, -2, -1, 0, 1],
     sort: 75,
     rule: { type: "mycamine" },
   },
@@ -888,6 +884,7 @@ const THIOBUCY_MEDS: MedDef[] = [
     id: "zyprexa",
     name: "Zyprexa 10mg tab (Olanzapine)",
     detail: "1 tab [P.O] daily hs [D]",
+    note: "Metoclopramide 병용 금기 - PRN Meckool x 표기",
     oral: true,
     holdFirstDose: true,
     noHoldLast: true,
@@ -911,6 +908,18 @@ const THIOBUCY_MEDS: MedDef[] = [
     suffix: "이식pre",
     days: [0],
     sort: 1,
+    rule: { type: "fixed", times: ["14:00"] },
+  },
+  {
+    id: "grasin-thiobucy",
+    name: "Grasin 300mcg/0.7mL PFS(Filgrastim)",
+    detail: "300 mcg(0.7 mL) [IV] x1",
+    bundleItems: [
+      { name: "Grasin 150mcg/0.6mL PFS(Filgrastim)", detail: "150 mcg(0.6 mL) [IV] x1" },
+      { name: "Dextrose 5% 50mL bag 중외", detail: "1 bag [IV] x1" },
+    ],
+    days: [1],
+    sort: 78,
     rule: { type: "fixed", times: ["14:00"] },
   },
   vitaminKOrder("vitk", [-8, -1]),
@@ -1046,7 +1055,8 @@ const BUFLU_ATG_MAC_MEDS: MedDef[] = [
   {
     id: "levetiracetam-loading-batg",
     name: "Keppra 1g tab(Levetiracetam)",
-    detail: "1 tab [P.O] x1 · Busulfan 3hrs before",
+    detail: "1 tab [P.O]",
+    note: "busulfan 3~4시간전 투약",
     oral: true,
     holdMainOrder: true,
     noHoldFirstDose: true,
@@ -1063,7 +1073,8 @@ const BUFLU_ATG_MAC_MEDS: MedDef[] = [
   {
     id: "levetiracetam-loading-500mg-batg",
     name: "Keppra 500mg tab(Levetiracetam)",
-    detail: "1 tab [P.O] x1 · Busulfan 3hrs before",
+    detail: "1 tab [P.O]",
+    note: "busulfan 3~4시간전 투약",
     oral: true,
     noHoldLast: true,
     noEndMark: true,
@@ -1082,6 +1093,7 @@ const BUFLU_ATG_MAC_MEDS: MedDef[] = [
     id: "levetiracetam-500mg-batg",
     name: "Keppra 500mg tab(Levetiracetam)",
     detail: "500 mg [P.O] bid · GFR <30이면 250mg bid",
+    note: "busulfan 3~4시간전 투약",
     oral: true,
     noExtraOrder: true,
     noHoldLast: true,
@@ -1116,7 +1128,7 @@ const BUFLU_ATG_MAC_MEDS: MedDef[] = [
     name: "Predisol 125mg inj(Methylprednisolone Na succinate)",
     detail: "[IV] <Mix> x2 · over 30mins",
     solvent: D5W100,
-    note: "ATG 30분 전 투약 + 12시간 간격",
+    note: "ATG 30분 전 투약",
     days: [-3, -2, -1],
     sort: 61,
     rule: { type: "relative", ref: "atg", offsetMin: -30, repeatEveryMin: 720, count: 2 },
@@ -1150,6 +1162,9 @@ const BUFLU_ATG_MAC_MEDS: MedDef[] = [
     detail: "1 amp(2 mL) [IV] x1",
     timeNote: "ATG-30m",
     firstDoseExtra: true,
+    holdFirstDose: true,
+    noHoldLast: true,
+    noEndMark: true,
     repeatDetailOnFirstDose: true,
     days: [-3, -2, -1],
     sort: 64,
@@ -1161,6 +1176,9 @@ const BUFLU_ATG_MAC_MEDS: MedDef[] = [
     detail: "50 mg [IV] x1 [S]",
     timeNote: "ATG+30m",
     firstDoseExtra: true,
+    holdFirstDose: true,
+    noHoldLast: true,
+    noEndMark: true,
     repeatDetailOnFirstDose: true,
     days: [-3, -2, -1],
     sort: 65,
@@ -1191,6 +1209,7 @@ const BUFLU_ATG_MAC_MEDS: MedDef[] = [
     id: "cyclosporine-batg",
     name: "Sandimmun 250mg/5ml inj(Cyclosporin A)",
     detail: "3 mg/kg/day [MIV] <Mix> x1 · continuous",
+    note: "200mg 미만 시 용매&속도 변경 필요, D-2 IV 신청",
     solvent: D5W200,
     suffix: "8ch",
     continuous: true,
@@ -1205,6 +1224,7 @@ const BUFLU_ATG_MAC_MEDS: MedDef[] = [
     id: "tacrolimus-batg",
     name: "Prograf 5mg/1mL inj(Tacrolimus)",
     detail: "0.04 mg/kg/day [MIV] x1 · continuous",
+    note: "2mg 미만 시 용매&속도 변경 필요, D-2 IV 신청",
     continuous: true,
     firstDoseExtra: true,
     repeatDetailOnFirstDose: true,
@@ -1302,7 +1322,27 @@ const BUFLU_ATG_MAC_MEDS: MedDef[] = [
     sort: 78,
     rule: { type: "fixed", times: ["14:00"] },
   },
+  {
+    id: "granisetron-po-batg",
+    name: "Kanitron tab 1mg (Granisetron)",
+    detail: "1 mg [P.O] qd",
+    oral: true,
+    days: [-2, -1],
+    sort: 6,
+    rule: { type: "fixed", times: ["08:00"] },
+  },
   vitaminKOrder("vitk", [-6, 1]),
+  {
+    id: "pantoprazole-batg",
+    name: "Pantoprazole 40mg inj",
+    detail: "1 vial [IV] x1",
+    solvent: "Normal saline 100mL bag 대한      1 bag  [IV]  x1",
+    firstDoseExtra: true,
+    noHoldLast: true,
+    days: [-3, -2, -1],
+    sort: 79.5,
+    rule: { type: "fixed", times: ["05:00"] },
+  },
 ]
 
 const BUFLU_ATG_RIC_CONDITIONING_DAYS = [-7, -6, -5, -4, -3, -2]
@@ -1349,7 +1389,6 @@ const BUFLU_PTCY_MEDS: MedDef[] = [
     detail: "[MIV] <Mix> · miv over 3hrs",
     solvent: NS500,
     suffix: "ov3h",
-    note: "Fludarabine 종료 후 연속 투약",
     days: [-7, -6, -5, -4],
     sort: 11,
     rule: { type: "chemo", durationMin: 180 },
@@ -1357,7 +1396,8 @@ const BUFLU_PTCY_MEDS: MedDef[] = [
   {
     id: "levetiracetam-loading-ptcy",
     name: "Keppra 1g tab(Levetiracetam)",
-    detail: "1 tab [P.O] x1 · Busulfan 3hrs before",
+    detail: "1 tab [P.O]",
+    note: "busulfan 3~4시간전 투약",
     oral: true,
     holdMainOrder: true,
     noHoldFirstDose: true,
@@ -1374,7 +1414,8 @@ const BUFLU_PTCY_MEDS: MedDef[] = [
   {
     id: "levetiracetam-loading-500mg-ptcy",
     name: "Keppra 500mg tab(Levetiracetam)",
-    detail: "1 tab [P.O] x1 · Busulfan 3hrs before",
+    detail: "1 tab [P.O]",
+    note: "busulfan 3~4시간전 투약",
     oral: true,
     noHoldLast: true,
     noEndMark: true,
@@ -1412,6 +1453,16 @@ const BUFLU_PTCY_MEDS: MedDef[] = [
     rule: { type: "antiemetic-iv" },
   },
   {
+    id: "conditioning-cyclo",
+    name: "Endoxane 500mg inj(Cyclophosphamide)",
+    detail: "[MIV] <Mix> · miv over 1hr",
+    solvent: D5W200,
+    suffix: "ov1h",
+    days: [-3, -2],
+    sort: 12,
+    rule: { type: "chemo", durationMin: 60, order: 20 },
+  },
+  {
     id: "ptcy",
     name: "Endoxane 500mg inj(Cyclophosphamide)",
     detail: "50 mg/kg [MIV] <Mix> · miv over 1hr",
@@ -1421,6 +1472,15 @@ const BUFLU_PTCY_MEDS: MedDef[] = [
     days: [3, 4],
     sort: 10,
     rule: { type: "chemo", durationMin: 60 },
+  },
+  {
+    id: "granisetron-po-ptcy",
+    name: "Kanitron tab 1mg (Granisetron)",
+    detail: "1 mg [P.O] qd",
+    oral: true,
+    days: [-1, 0],
+    sort: 5,
+    rule: { type: "fixed", times: ["08:00"] },
   },
   {
     id: "granisetron-ptcy-post",
@@ -1523,7 +1583,7 @@ const BUFLU_PTCY_MEDS: MedDef[] = [
     continuous: true,
     firstDoseExtra: true,
     repeatDetailOnFirstDose: true,
-    note: "GVHD prophylaxis (CNI) — PTCy 종료 후 개시",
+    note: "100mg 미만 시 용매&속도 변경 필요",
     days: [5],
     donorType: "related",
     sort: 65,
@@ -1536,7 +1596,7 @@ const BUFLU_PTCY_MEDS: MedDef[] = [
     continuous: true,
     firstDoseExtra: true,
     repeatDetailOnFirstDose: true,
-    note: "GVHD prophylaxis (CNI) — PTCy 종료 후 개시",
+    note: "2mg 미만 시 용매&속도 변경 필요",
     days: [5],
     donorType: "unrelated",
     sort: 66,
@@ -1558,7 +1618,7 @@ const BUFLU_PTCY_MEDS: MedDef[] = [
     detail: "500 mg [P.O] bid q12h",
     oral: true,
     continuous: true,
-    days: [-6, -5, -4, -3, -2, -1, 0, 3, 4],
+    days: [-7, -6, -5, -4, -3, -2, -1, 0, 3, 4],
     sort: 70,
     rule: { type: "oral", freq: "bid" },
   },
@@ -1568,7 +1628,7 @@ const BUFLU_PTCY_MEDS: MedDef[] = [
     detail: "400 mg [P.O] bid",
     oral: true,
     continuous: true,
-    days: [-6, -5, -4, -3, -2, -1, 0, 3, 4],
+    days: [-7, -6, -5, -4, -3, -2, -1, 0, 3, 4],
     sort: 72,
     rule: { type: "oral", freq: "bid" },
   },
@@ -1578,7 +1638,7 @@ const BUFLU_PTCY_MEDS: MedDef[] = [
     detail: "1 tab [P.O] tid",
     oral: true,
     continuous: true,
-    days: [-6, -5, -4, -3, -2, -1, 0, 3, 4],
+    days: [-7, -6, -5, -4, -3, -2, -1, 0, 3, 4],
     sort: 71,
     rule: { type: "oral", freq: "tid" },
   },
@@ -1588,7 +1648,7 @@ const BUFLU_PTCY_MEDS: MedDef[] = [
     detail: "50 mg [MIV] <Mix> q24h",
     solvent: NS100,
     continuous: true,
-    days: [-6, -5, -4, -3, -2, -1, 0, 3, 4],
+    days: [-7, -6, -5, -4, -3, -2, -1, 0, 3, 4],
     sort: 75,
     rule: { type: "mycamine" },
   },
@@ -1670,7 +1730,8 @@ const BUCYETO_MEDS: MedDef[] = [
   {
     id: "levetiracetam-loading-bucyeto",
     name: "Keppra 1g tab(Levetiracetam)",
-    detail: "1 tab [P.O] x1 · Busulfan 3hrs before",
+    detail: "1 tab [P.O]",
+    note: "busulfan 3~4시간전 투약",
     oral: true,
     holdMainOrder: true,
     noHoldFirstDose: true,
@@ -1687,7 +1748,8 @@ const BUCYETO_MEDS: MedDef[] = [
   {
     id: "levetiracetam-loading-500mg-bucyeto",
     name: "Keppra 500mg tab(Levetiracetam)",
-    detail: "1 tab [P.O] x1 · Busulfan 3hrs before",
+    note: "busulfan 3~4시간전 투약",
+    detail: "1 tab [P.O] ",
     oral: true,
     noHoldLast: true,
     noEndMark: true,
@@ -1883,7 +1945,8 @@ const BUMEL_MEDS: MedDef[] = [
   {
     id: "levetiracetam-loading-bumel",
     name: "Keppra 1g tab(Levetiracetam)",
-    detail: "1 tab [P.O] x1 · Busulfan 3hrs before",
+    detail: "1 tab [P.O] x1",
+    note: "busulfan 3~4시간전 투약",
     oral: true,
     holdMainOrder: true,
     noHoldFirstDose: true,
@@ -1900,7 +1963,8 @@ const BUMEL_MEDS: MedDef[] = [
   {
     id: "levetiracetam-loading-500mg-bumel",
     name: "Keppra 500mg tab(Levetiracetam)",
-    detail: "1 tab [P.O] x1 · Busulfan 3hrs before",
+    detail: "1 tab [P.O]",
+    note: "busulfan 3~4시간전 투약",
     oral: true,
     noHoldLast: true,
     noEndMark: true,
@@ -2093,7 +2157,7 @@ const BUEAM_BUMEL_ORDER_OVERRIDES: Partial<Record<string, Partial<MedDef>>> = {
   "granisetron-po-bumel": {},
   "hydration-high-bumel": {},
   "hydration-low-bumel": { days: [1] },
-  "citopcin-bumel": {},
+  "citopcin-bumel": { days: [-6, -5, -4, -3, -2, -1, 0, 1] },
   "mycamine-bumel": { days: [-6, -5, -4, -3, -2, -1, 0, 1] },
   "stemcell-auto-bumel": {},
   "stemcell-premed-bumel": {},
@@ -2120,7 +2184,7 @@ const BUEAM_MEDS: MedDef[] = [
     id: "cytarabine-bueam",
     name: "Cytarabine inj",
     detail: "[MIV] <Mix> qd · over 2hrs",
-    solvent: D5W_MIX,
+    solvent: D5W200,
     suffix: "ov2h",
     days: [...BUEAM_CYTARABINE_DAYS],
     sort: 10,
@@ -2131,8 +2195,7 @@ const BUEAM_MEDS: MedDef[] = [
     name: "E.P.S 100mg/5ml inj(Etoposide)",
     detail: "[MIV] <Mix> q12h · over 5hrs",
     solvent: NS_MIX,
-    suffix: "ov5h",
-    suffixEachTime: true,
+    firstTimeNote: "ov5h",
     splitInfusion: { count: 2, intervalMin: 12 * HOUR_MINUTES, markDayOffset: true },
     days: [...BUEAM_CYTARABINE_DAYS],
     sort: 11,
@@ -2140,7 +2203,7 @@ const BUEAM_MEDS: MedDef[] = [
   },
   {
     id: "fluorometholone-bueam",
-    name: "Fluorometholone 0.1% eye drop",
+    name: "Eye drop 0.1% fluorometholone",
     detail: "2 drops · 4회/일",
     days: [-6, -5, -4, -3, -2, -1, 0],
     sort: 76,
@@ -2979,7 +3042,7 @@ const FC_MEDS: MedDef[] = [
     detail: "[MIV] <Mix> · over 30min",
     solvent: D5W_MIX,
     suffix: "ov30m",
-    note: "Fludarabine 종료 직후 연속 투약",
+    note: "투약순서: Fludarabine → Cyclophosphamide",
     days: [-5, -4, -3],
     sort: 11,
     rule: { type: "chemo", durationMin: 30, order: 20 },
@@ -3001,7 +3064,7 @@ const FC_MEDS: MedDef[] = [
     id: "chlorpheniramine-cell-infusion-fc",
     name: "Chlorpheniramine maleate 4mg/2mg inj유한",
     detail: "1 amp(2ml) [IV] x1",
-    suffix: "이식pre",
+    suffix: "카티pre",
     days: [1],
     sort: 21,
     firstDoseExtra: true,
@@ -3012,6 +3075,8 @@ const FC_MEDS: MedDef[] = [
     id: "tacenol-cell-infusion-fc",
     name: "Tacenol ER 650mg tab_8hours(Acetaminophen)",
     detail: "1 tab [PO] daily",
+    note: "Acetaminophen 300mg 2tab도 가능",
+    suffix: "카티pre",
     oral: true,
     days: [1],
     sort: 22,
@@ -3122,8 +3187,9 @@ const BUFLUMEL_MEDS: MedDef[] = [
   },
   {
     id: "levetiracetam-loading-buflumel",
-    name: "Keppra 1g tab(Levetiracetam)",
-    detail: "1 tab [P.O] x1 · Busulfan 3hrs before",
+    name: "Keppra 1g tab(Levetiracetam) 1 tab [P.O]",
+    detail: " ",
+    note: "busulfan 3~4시간전 투약",
     oral: true,
     holdMainOrder: true,
     noHoldFirstDose: true,
@@ -3139,8 +3205,9 @@ const BUFLUMEL_MEDS: MedDef[] = [
   },
   {
     id: "levetiracetam-loading-500mg-buflumel",
-    name: "Keppra 500mg tab(Levetiracetam)",
-    detail: "1 tab [P.O] x1 · Busulfan 3hrs before",
+    name: "Keppra 500mg tab(Levetiracetam) 1 tab [P.O]",
+    detail: "",
+    note: "busulfan 3~4시간전 투약",
     oral: true,
     noHoldLast: true,
     noEndMark: true,
@@ -3371,18 +3438,18 @@ function alloProductLabOrder(
   }
 }
 
-/** Allo 공여자 product lab 오더. 혈연은 D-1·D0, 비혈연은 D0에 표시한다. */
+/** Allo product lab 기본 날짜. PTCy 비혈연은 D-1에도 표시한다. */
 const ALLO_PRODUCT_LAB_MEDS: MedDef[] = [
   // 혈연 공여자 (sibling product lab)
   {
     ...alloProductLabOrder(
       "product-lab-related-abo-rh",
       "ABO/Rh Type & Antibody Screening(자동화)",
-      "[EDTA 6 mL] :product",
+      "[EDTA 6 mL] : Donor 등록번호",
       "related",
       100,
     ),
-    note: "연속 채집일 경우 ABO는 첫 채집일에만 시행",
+    note: "연속 주입일 경우 ABO는 첫 주입일에만 시행",
   },
   {
     ...alloProductLabOrder(
@@ -3430,17 +3497,17 @@ const ALLO_PRODUCT_LAB_MEDS: MedDef[] = [
     ...alloProductLabOrder(
       "product-lab-unrelated-abo-rh",
       "ABO/Rh Type & Antibody Screening(자동화)",
-      "[EDTA 6 mL] :KMDP#000000 (성별/나이)",
+      "[EDTA 6 mL] :KMDP#000000",
       "unrelated",
       100,
     ),
-    note: "연속 채집일 경우 ABO는 첫 채집일에만 시행",
+    note: "D-1 채집일 경우 D-1 product lab 오더 필요, 연속 주입일 경우 첫 주입일에만 시행",
   },
   {
     ...alloProductLabOrder(
       "product-lab-unrelated-cbc",
       "CBC(Differential count 제외,24H가능)",
-      "[EDTA BLD] :product",
+      "[EDTA BLD] :KMDP#000000",
       "unrelated",
       101,
     ),
@@ -3450,7 +3517,7 @@ const ALLO_PRODUCT_LAB_MEDS: MedDef[] = [
     ...alloProductLabOrder(
       "product-lab-unrelated-wbc-differential",
       "WBC Differential count(검사24시간가능)",
-      "[EDTA BLD] :product",
+      "[EDTA BLD] :KMDP#000000",
       "unrelated",
       102,
     ),
@@ -3460,7 +3527,7 @@ const ALLO_PRODUCT_LAB_MEDS: MedDef[] = [
     ...alloProductLabOrder(
       "product-lab-unrelated-cd34",
       "CD34 absolute count(PBSC)",
-      "[EDTA CD34] :product",
+      "[EDTA CD34] :KMDP#000000",
       "unrelated",
       103,
     ),
@@ -3470,7 +3537,7 @@ const ALLO_PRODUCT_LAB_MEDS: MedDef[] = [
     ...alloProductLabOrder(
       "product-lab-unrelated-t-cell-subset",
       "T cell subset panel(CD3,CD4,CD8)",
-      "[EDTA BLD] :product",
+      "[EDTA BLD] :KMDP#000000",
       "unrelated",
       104,
     ),
@@ -3480,47 +3547,82 @@ const ALLO_PRODUCT_LAB_MEDS: MedDef[] = [
     ...alloProductLabOrder(
       "product-lab-unrelated-igm-anti-a",
       "IgM Anti-A titer (실온) 2mL 이상",
-      "[EDTA 6 mL] :KMDP#000000 (성별/나이)",
+      "[EDTA 6 mL] :KMDP#000000",
       "unrelated",
       105,
     ),
-    note: "D-1 채집일 경우 D-1 product lab 오더 필요",
+    note: "D-1 채집일 경우 D-1 product lab 오더 필요, 연속 주입일 경우 첫 주입일에만 시행",
   },
   {
     ...alloProductLabOrder(
       "product-lab-unrelated-igm-anti-b",
       "IgM Anti-B titer(실온) 2mL 이상",
-      "[EDTA 6 mL] :KMDP#000000 (성별/나이)",
+      "[EDTA 6 mL] :KMDP#000000",
       "unrelated",
       106,
     ),
-    note: "D-1 채집일 경우 D-1 product lab 오더 필요",
+    note: "D-1 채집일 경우 D-1 product lab 오더 필요, 연속 주입일 경우 첫 주입일에만 시행",
   },
   {
     ...alloProductLabOrder(
       "product-lab-unrelated-bmt-monitoring",
       "BMT monitoring, pre-BMT test(STR), Donor",
-      "Donor · [EDTA 6 mL] :KMDP#000000 (성별/나이)",
+      "Donor · [EDTA 6 mL] :KMDP#000000",
       "unrelated",
       107,
     ),
-    note: "D-1 채집일 경우 D-1 product lab 오더 필요",
+    note: "D-1 채집일 경우 D-1 product lab 오더 필요, 연속 주입일 경우 첫 주입일에만 시행",
   },
 ]
 
-/** Auto 레지멘 공통 D0 오더 */
+/** Auto/Allo 이식일 주입량 기록용 오더 */
+function stemCellInfusionAmountOrder(category: "auto" | "allo"): MedDef {
+  const isAllo = category === "allo"
+  return {
+    id: `stemcell-infusion-amount-${category}-d0`,
+    name: `주입량: (\u00a0\u00a0\u00a0\u00a0)x10^6${isAllo ? " 확인예정" : ""}`,
+    detail: "",
+    days: [0],
+    sort: 0.5,
+    rule: { type: "fixed", times: [isAllo ? "17:00" : "14:00"] },
+  }
+}
+
 const AUTO_D0_MEDS: MedDef[] = [
+  stemCellInfusionAmountOrder("auto"),
   waterForIrrigationOrder("stemcell-water-irrigation-auto-d0", 11),
 ]
+
+const ALLO_D0_MEDS: MedDef[] = [
+  stemCellInfusionAmountOrder("allo"),
+  {
+    ...waterForIrrigationOrder("stemcell-water-irrigation-allo-d0", 11),
+    holdMainOrder: true,
+  },
+]
+
+const ALLO_D3_CMV_ANTIGEN_ORDER: MedDef = {
+  id: "cmv-antigen-assay-allo-d3",
+  name: "CMV antigen assay",
+  detail: "검체",
+  days: [3],
+  sort: 200,
+  rule: { type: "fixed", times: ["초기"] },
+}
 
 function medsForRegimen(regimenId: string): MedDef[] | null {
   const meds = REGIMEN_MEDS[regimenId]
   if (!meds) return null
   const isAllo = isAlloRegimen(regimenId)
+  const productLabs = regimenId === "buflu-ptcy"
+    ? ALLO_PRODUCT_LAB_MEDS.map((med) =>
+        med.donorType === "unrelated" ? { ...med, days: [-1, 0] } : med,
+      )
+    : ALLO_PRODUCT_LAB_MEDS
   const allMeds = [
     ...meds,
     ...(isAutoRegimen(regimenId) ? AUTO_D0_MEDS : []),
-    ...(isAllo ? ALLO_PRODUCT_LAB_MEDS : []),
+    ...(isAllo ? [...ALLO_D0_MEDS, ...productLabs] : []),
   ]
   const allOrderDays = [
     ...new Set(allMeds.flatMap((med) => med.days)),
@@ -3687,6 +3789,8 @@ export function getChemoStartMinutesForDay(
   for (const d of chemoDays) {
     if (d > day) break
     if (d === firstDay) continue
+    // D-2 conditioning의 당기기는 이식 후 PTCy 시작 시각에 누적하지 않는다.
+    if (regimenId === "buflu-ptcy" && day > 0 && d === -2) continue
     if (isPullForward(settings, d)) cursor -= getPullLimitMin(regimenId, d)
   }
   // 첫 항암 투약일은 선택한 시간 그대로, 이후 날짜는 최소 11:00
@@ -3789,6 +3893,18 @@ function resolveTimes(
     case "relative": {
       const base = anchors[rule.ref]
       if (base == null) return []
+      if (med.id === "mpred" && rule.ref === "atg") {
+        const firstDose = base + rule.offsetMin
+        const reference = firstDose + 12 * HOUR_MINUTES
+        if (firstDose === 11 * HOUR_MINUTES) {
+          return [formatTimeWithDayOffset(firstDose), formatTimeWithDayOffset(reference)]
+        }
+        // 오전에는 가능한 가장 늦은 정시, 정오부터는 가능한 가장 이른 정시를 사용한다.
+        const secondDose = firstDose < 12 * HOUR_MINUTES
+          ? Math.floor((reference - 30) / HOUR_MINUTES) * HOUR_MINUTES
+          : Math.ceil((reference - 90) / HOUR_MINUTES) * HOUR_MINUTES
+        return [formatTimeWithDayOffset(firstDose), formatTimeWithDayOffset(secondDose)]
+      }
       // Busulfan이 12:00에 시작하는 날은 Keppra 로딩 총 1.5g
       // (1g + 500mg 개별 오더)을 모두 08:00에 투약한다.
       if (med.id.includes("levetiracetam-loading") && fromMinutes(base) === "12:00") {
@@ -3924,7 +4040,11 @@ export function getOrderMedsForDay(
     settings.consentReceived === false
   const isEarlyNoConsentStart =
     settings.noConsentStart === "13:00" || settings.noConsentStart === "13:30"
-  const todays = all.filter(
+  // 기존 D+3 페이지에만 추가하며, 이 오더로 날짜 페이지를 만들지 않는다.
+  const dayOrders = day === 3 && isAlloRegimen(regimenId) && getOrderDaysForRegimen(regimenId).includes(day)
+    ? [...all, ALLO_D3_CMV_ANTIGEN_ORDER]
+    : all
+  const todays = dayOrders.filter(
     (m) =>
       (m.dailyFromStart ? day >= Math.min(...m.days) : m.days.includes(day)) &&
       (m.donorType == null || m.donorType === settings.donorType) &&
@@ -3939,18 +4059,27 @@ export function getOrderMedsForDay(
       ),
   )
   const rawStart = getChemoStartMinutesForDay(regimenId, day, dayList, settings)
-  // mesna / M-pred / dexamethasone <Mix> 오더가 있는 날은 그 오더를 11:00 에 두고
-  // 항암제를 11:30 이후로 밀어낸다
-  const hasMixPriority = todays.some(
+  const mixPriorityOrders = todays.filter(
     (m) => /^(mesna|mpred|dexamethasone)/.test(m.id) && (m.solvent ?? "").includes("<Mix>"),
   )
-  const startMin = hasMixPriority ? Math.max(rawStart, 11 * 60 + 30) : rawStart
-  const { at: anchors, firstStart } = scheduleChemo(
-    todays,
-    startMin,
-    day,
-    timeOverrides,
-  )
+  const isRicFludarabineAtEleven = regimenId === BUFLU_ATG_RIC_ID && (day === -3 || day === -2)
+  const startMin = isRicFludarabineAtEleven ? 11 * 60 : rawStart
+  const mixStartMin = 11 * 60 + 30
+  const initialSchedule = scheduleChemo(todays, startMin, day, timeOverrides)
+
+  const needsMixDelay = startMin < mixStartMin && mixPriorityOrders.some((med) => {
+    if (!med.id.startsWith("mpred") || med.rule.type !== "relative" || !/^atg(?:-|$)/.test(med.rule.ref)) {
+      return true
+    }
+    const atgStart = initialSchedule.at[med.rule.ref]
+    // 앞 항암이 있고 ATG 전처치가 이미 11:30 이후라면 mPD 때문에 시작을 늦추지 않는다.
+    return atgStart == null ||
+      initialSchedule.firstStart >= atgStart ||
+      atgStart + med.rule.offsetMin < mixStartMin
+  })
+  const { at: anchors, firstStart } = needsMixDelay
+    ? scheduleChemo(todays, mixStartMin, day, timeOverrides)
+    : initialSchedule
 
   return todays
     .slice()
