@@ -1212,7 +1212,7 @@ const BUFLU_ATG_MAC_MEDS: MedDef[] = [
     id: "cyclosporine-batg",
     name: "Sandimmun 250mg/5ml inj(Cyclosporin A)",
     detail: "3 mg/kg/day [MIV] <Mix> x1 · continuous",
-    note: "200mg 미만 시 용매&속도 변경 필요, D-2 IV 신청",
+    note: "100mg 미만 시 용매&속도 변경 필요, D-2 IV 신청",
     solvent: D5W200,
     suffix: "8ch",
     continuous: true,
