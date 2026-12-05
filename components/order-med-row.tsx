@@ -53,7 +53,10 @@ export function OrderMedRow({ med, times, onChange, alt }: Props) {
               {med.prnBadge && <Badge kind="PRN" />}
               {med.tit && <Badge kind="TIT" />}
               {med.sup && <Badge kind="SUP" />}
-              <span className="break-words">{med.name}</span>
+              {med.additional && <Badge kind="추가" />}
+              <span className={cn("break-words", med.additional && "text-[#ef838d] print:text-rose-600")}>
+                {med.name}
+              </span>
               {med.doseText && (
                 <span className="whitespace-nowrap text-red-500 print:text-red-600">
                   {med.doseText}
@@ -255,7 +258,7 @@ function HoldIcon() {
 }
 
 /** PRN_order.png 스타일 상태 뱃지 */
-export function Badge({ kind }: { kind: "SUP" | "PRN" | "TIT" | "향정" }) {
+export function Badge({ kind }: { kind: "SUP" | "PRN" | "TIT" | "향정" | "추가" }) {
   return (
     <span
       className={cn(
@@ -264,6 +267,7 @@ export function Badge({ kind }: { kind: "SUP" | "PRN" | "TIT" | "향정" }) {
         kind === "PRN" && "bg-emerald-600",
         kind === "TIT" && "bg-amber-600",
         kind === "향정" && "bg-fuchsia-600",
+        kind === "추가" && "bg-cyan-700",
       )}
     >
       {kind}

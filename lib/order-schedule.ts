@@ -3685,6 +3685,7 @@ export function getOrderDaysForRegimen(regimenId: string | null): number[] {
 
 export interface OrderMedWithMeta extends OrderMed {
   note?: string
+  additional?: boolean
   sup?: boolean
   tit?: boolean
   /** 향정신성의약품 뱃지 */
@@ -3735,6 +3736,19 @@ function chemoDefsForDay(regimenId: string, day: number): MedDef[] {
 
 function isActualChemo(med: MedDef): boolean {
   return med.rule.type === "chemo" || (med.rule.type === "select" && med.rule.isChemo === true)
+}
+
+function isTbiTreatment(med: MedDef): boolean {
+  return med.id === "tbi" || med.id === "tbi-tbi-flu-cy-cord"
+}
+
+/** 첫 컨디셔닝일에는 항암제 투약과 TBI 시술을 모두 포함한다. */
+export function getFirstConditioningDay(regimenId: string | null): number | null {
+  if (!regimenId) return null
+  const conditioningDays = (REGIMEN_MEDS[regimenId] ?? [])
+    .filter((med) => isActualChemo(med) || isTbiTreatment(med))
+    .flatMap((med) => med.days)
+  return conditioningDays.length > 0 ? Math.min(...conditioningDays) : null
 }
 
 /** 실제 첫 항암제 투약일. TBI/MTX 같은 비항암 시술·선택 행은 제외한다. */
@@ -4079,7 +4093,7 @@ export function getOrderMedsForDay(
     ? scheduleChemo(todays, mixStartMin, day, timeOverrides)
     : initialSchedule
   const isTbiWithoutChemo =
-    todays.some((med) => med.id === "tbi" || med.id === "tbi-tbi-flu-cy-cord") &&
+    todays.some(isTbiTreatment) &&
     !todays.some(isActualChemo)
 
   return todays

@@ -7,7 +7,7 @@ import {
 } from "@/lib/calc"
 import { getDose, type DoseOverrides } from "@/lib/dose-overrides"
 import { buildRegimenLines, type RenderLine } from "@/lib/regimen-render"
-import { BUEAM_ID, isBufluAtgRegimen } from "@/lib/regimens"
+import { BUEAM_ID, isAlloRegimen, isBufluAtgRegimen } from "@/lib/regimens"
 import {
   buildMelphalanHydrationTimes,
   BUEAM_CYTARABINE_DAYS,
@@ -18,6 +18,7 @@ import {
   getOrderMedsForDay,
   getCalculatedHydrationTimes,
   getFirstChemoDay,
+  getFirstConditioningDay,
   getTacrolimusInfusionDisplay,
   hasChemoForDay,
   type OrderTimeOverrides,
@@ -859,6 +860,17 @@ export function buildOrderWindow(input: OrderWindowInput): OrderWindow {
 
   if (regimenId === "fc" && day === -1) {
     meds.push(...getActemraPreparationOrders(calc.tbw))
+  }
+
+  if (isAlloRegimen(regimenId) && day === getFirstConditioningDay(regimenId)) {
+    meds.push({
+      id: "allo-conditioning-transfusion-note",
+      name: "Donor=( )+, Recipient=( )+ -> RBC=( )+, PLT=( )+",
+      detail: "",
+      additional: true,
+      scheduleKind: "fixed",
+      defaultTimes: [],
+    })
   }
 
   // 라인별 오더 그룹
