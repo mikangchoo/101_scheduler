@@ -934,7 +934,7 @@ const HDMEL_MEDS: MedDef[] = [
   {
     id: "melphalan",
     name: "Megval 50mg inj (Melphalan)",
-    detail: "<MIV> · miv over 30min",
+    detail: "<MIV> · over 30min · 무균조제의뢰서 작성",
     solvent: NS500,
     suffix: "얼차ov30m",
     days: [-3, -2],
@@ -2000,7 +2000,7 @@ const BUMEL_MEDS: MedDef[] = [
   {
     id: "melphalan-bumel",
     name: "Megval 50mg inj (Melphalan)",
-    detail: "[MIV] <Mix> · miv over 30min",
+    detail: "[MIV] <Mix> · miv over 30min · 무균조제의뢰서 작성",
     solvent: NS_MIX,
     suffix: "얼차ov30m",
     note: "GFR 30–50mL/min: 50mg/m²/day 감량; GFR <30mL/min: 투여 중지",
@@ -3234,7 +3234,7 @@ const BUFLUMEL_MEDS: MedDef[] = [
   {
     id: "melphalan-buflumel",
     name: "Megval 50mg inj (Melphalan)",
-    detail: "[MIV] <Mix> · over 45min · 용해즉시투여",
+    detail: "[MIV] <Mix> · over 45min · 무균조제의뢰서 작성",
     solvent: NS_MIX,
     suffix: "얼차ov45m",
     days: [...BUFLUMEL_MELPHALAN_DAYS],
