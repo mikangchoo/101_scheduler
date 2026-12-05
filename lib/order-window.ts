@@ -771,7 +771,7 @@ export function buildOrderWindow(input: OrderWindowInput): OrderWindow {
   )
 
   // 레지멘 라인에서 총 용량 추출 후 OrderMed에 주입
-  const meds = scheduledMeds.map((med) => {
+  const meds: OrderMedWithMeta[] = scheduledMeds.map((med) => {
     const idx = calculationAnchorIndex(med.id, sourceLines)
     const line = idx >= 0 ? sourceLines[idx] : undefined
     const isCyclophosphamide = /Cyclophosphamide/i.test(med.name)
@@ -852,9 +852,13 @@ export function buildOrderWindow(input: OrderWindowInput): OrderWindow {
   )
   if (hasCkLdMonitoring) {
     meds.push(
-      { id: "specimen-ck", name: "CK", detail: "검체", scheduleKind: "fixed", defaultTimes: ["초기"] },
-      { id: "specimen-ld", name: "LD", detail: "검체", scheduleKind: "fixed", defaultTimes: ["초기"] },
+      { id: "specimen-ck", name: "CK (CPK)(검사24시간가능)", detail: "[Serum]", scheduleKind: "fixed", defaultTimes: ["출력"] },
+      { id: "specimen-ld", name: "LD (LDH)(검사24시간가능)", detail: "[Serum]", scheduleKind: "fixed", defaultTimes: ["출력"] },
     )
+  }
+
+  if (regimenId === "fc" && day === -1) {
+    meds.push(...getActemraPreparationOrders(calc.tbw))
   }
 
   // 라인별 오더 그룹
@@ -893,6 +897,46 @@ export function buildOrderWindow(input: OrderWindowInput): OrderWindow {
   }
 
   return { rows, meds, isFirstDay, hasChemo, firstChemoDay }
+}
+
+function getActemraPreparationOrders(weightKg: number): OrderMedWithMeta[] {
+  if (!Number.isFinite(weightKg) || weightKg < 30) return []
+
+  const doseMg = Math.min(weightKg * 8, 800)
+  const targetMg = Math.floor(doseMg / 10) * 10
+  const strengths = [400, 200, 80] as const
+  type VialCombination = { counts: number[]; totalMg: number; vialCount: number }
+  let preferred: VialCombination | undefined
+
+  for (let large = 0; large <= 3; large += 1) {
+    for (let medium = 0; medium <= 3 - large; medium += 1) {
+      for (let small = 0; small <= 3 - large - medium; small += 1) {
+        const vialCount = large + medium + small
+        const totalMg = large * strengths[0] + medium * strengths[1] + small * strengths[2]
+        // 세 바이알은 필요한 용량에 정확히 맞는 경우에만 허용한다.
+        if (totalMg < targetMg || (vialCount > 2 && totalMg !== targetMg)) continue
+        if (!preferred || totalMg < preferred.totalMg ||
+          (totalMg === preferred.totalMg && vialCount < preferred.vialCount)) {
+          preferred = { counts: [large, medium, small], totalMg, vialCount }
+        }
+      }
+    }
+  }
+
+  if (!preferred) return []
+  const { counts } = preferred
+  const note = `8mg/kg = ${doseMg}mg`
+  return strengths
+    .map((strength, index) => ({ strength, count: counts[index]! }))
+    .filter(({ count }) => count > 0)
+    .map(({ strength, count }, index) => ({
+      id: `actemra-${strength}mg-fc`,
+      name: `Actemra ${strength}mg/${strength / 20}ml inj(Tocilizumab)`,
+      detail: `${count} vial [IV] x1`,
+      note: index === 0 ? note : undefined,
+      scheduleKind: "fixed",
+      defaultTimes: [],
+    }))
 }
 
 /* ------------------------------------------------------------------ *

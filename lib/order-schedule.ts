@@ -1337,7 +1337,7 @@ const BUFLU_ATG_MAC_MEDS: MedDef[] = [
   vitaminKOrder("vitk", [-6, 1]),
   {
     id: "pantoprazole-batg",
-    name: "Pantoprazole 40mg inj",
+    name: "Pantoprazole 40mg inj(pantoprazole)",
     detail: "1 vial [IV] x1",
     solvent: "Normal saline 100mL bag 대한      1 bag  [IV]  x1",
     firstDoseExtra: true,
@@ -1607,7 +1607,7 @@ const BUFLU_PTCY_MEDS: MedDef[] = [
   },
   {
     id: "mmf-ptcy",
-    name: "Myrept (Mycophenolate mofetil) 500mg cap",
+    name: "Myrept 500mg tab (Mycophenolate mofetil)",
     detail: "15 mg/kg [P.O] tid · D+5 ~ D+35",
     oral: true,
     continuous: true,
@@ -2239,16 +2239,17 @@ const BUEAM_MEDS: MedDef[] = [
 /* ============================================================ *
  * TBI-Cy  (AlloSCT)
  * ============================================================ */
-const TBI_CY_ORDER_DAYS = [-8, -7, -6, -5, -4, -3, -2, -1, 0, 1, 3, 6]
+const TBI_CY_ORDER_DAYS = [-7, -6, -5, -4, -3, -2, -1, 0, 1, 3, 6]
 
 const TBI_CY_MEDS: MedDef[] = [
   {
     id: "tbi",
     name: "Total Body Irradiation (TBI)",
-    detail: "Radiation treatment · send to TR with H-cath capped",
+    detail: "",
+    note: "첫날 중환자복+단추하의, EB+반시트 챙기고 히크만 닫은 후 이송",
     days: [-7, -6, -5, -4],
     sort: 10,
-    rule: { type: "fixed", times: ["00:00"] },
+    rule: { type: "fixed", times: ["17:00"] },
   },
   {
     id: "tbi-acetaminophen",
@@ -2607,7 +2608,7 @@ const TBI_CY_MEDS: MedDef[] = [
     detail: "400 mg [P.O] bid · HSV prophylaxis",
     oral: true,
     continuous: true,
-    days: [-8, -7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7],
+    days: [-7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7],
     sort: 72,
     rule: { type: "oral", freq: "bid" },
   },
@@ -2719,6 +2720,7 @@ const TBI_FLU_CY_CORD_MEDS: MedDef[] = [
     name: "Kanitron 3mg/3mL inj (Granisetron)",
     detail: "3 mg [IV] qd",
     solvent: NS50_MIV,
+    suffix: "단독",
     days: [-1],
     sort: 5,
     rule: { type: "fixed", times: ["11:00"] },
@@ -2809,10 +2811,11 @@ const TBI_FLU_CY_CORD_MEDS: MedDef[] = [
   {
     id: "tbi-tbi-flu-cy-cord",
     name: "Total Body Irradiation (TBI)",
-    detail: "200 cGy · Radiation treatment · send to TR with H-cath capped",
+    detail: "",
+    note: "첫날 중환자복+단추하의, EB+반시트 챙기고 히크만 닫은 후 이송",
     days: [-1],
     sort: 10,
-    rule: { type: "fixed", times: ["00:00"] },
+    rule: { type: "fixed", times: ["17:00"] },
   },
   {
     id: "tbi-premed-acetaminophen-tbi-flu-cy-cord",
@@ -3006,8 +3009,9 @@ const TBI_FLU_CY_CORD_MEDS: MedDef[] = [
   },
   {
     id: "mmf-tbi-flu-cy-cord",
-    name: "Myrept (Mycophenolate mofetil) 500mg cap",
+    name: "Myrept 500mg tab (Mycophenolate mofetil)",
     detail: "[P.O] q12h wo",
+    note: "50세 이상 환자에서 confirm후 사용",
     oral: true,
     continuous: true,
     repeatDetailOnFirstDose: true,
@@ -3148,22 +3152,6 @@ const FC_MEDS: MedDef[] = [
     sort: 72,
     rule: { type: "oral", freq: "qd" },
   },
-  {
-    id: "actemra-400mg-fc",
-    name: "Actemra 400mg inj(Tocilizumab)",
-    detail: "1 vial [IV] x1",
-    days: [-1],
-    sort: 98,
-    rule: { type: "fixed", times: [] },
-  },
-  {
-    id: "actemra-200mg-fc",
-    name: "Actemra 200mg inj(Tocilizumab)",
-    detail: "1 vial [IV] x1",
-    days: [-1],
-    sort: 99,
-    rule: { type: "fixed", times: [] },
-  },
 ]
 
 /* ============================================================ *
@@ -3251,7 +3239,7 @@ const BUFLUMEL_MEDS: MedDef[] = [
     suffix: "얼차ov45m",
     days: [...BUFLUMEL_MELPHALAN_DAYS],
     sort: 12,
-    rule: { type: "chemo", durationMin: 45, order: 20 },
+    rule: { type: "chemo", durationMin: 45, order: 5 },
   },
   {
     id: "hydration-buflumel",
@@ -3399,8 +3387,9 @@ const BUFLUMEL_MEDS: MedDef[] = [
   },
   {
     id: "mmf-buflumel",
-    name: "Myrept (Mycophenolate mofetil) 500mg cap",
+    name: "Myrept 500mg tab (Mycophenolate mofetil)",
     detail: "[P.O] q12h wo",
+    note: "50세 이상 환자에서 confirm후 사용",
     oral: true,
     continuous: true,
     repeatDetailOnFirstDose: true,
@@ -3612,11 +3601,11 @@ const ALLO_D0_MEDS: MedDef[] = [
 
 const ALLO_D3_CMV_ANTIGEN_ORDER: MedDef = {
   id: "cmv-antigen-assay-allo-d3",
-  name: "CMV antigen assay",
-  detail: "검체",
+  name: "Cytomegalovirus 정량검사, real-time PCR",
+  detail: "[gel EDTA mix]",
   days: [3],
   sort: 200,
-  rule: { type: "fixed", times: ["초기"] },
+  rule: { type: "fixed", times: ["출력"] },
 }
 
 function medsForRegimen(regimenId: string): MedDef[] | null {
@@ -4089,6 +4078,9 @@ export function getOrderMedsForDay(
   const { at: anchors, firstStart } = needsMixDelay
     ? scheduleChemo(todays, mixStartMin, day, timeOverrides)
     : initialSchedule
+  const isTbiWithoutChemo =
+    todays.some((med) => med.id === "tbi" || med.id === "tbi-tbi-flu-cy-cord") &&
+    !todays.some(isActualChemo)
 
   return todays
     .slice()
@@ -4096,11 +4088,13 @@ export function getOrderMedsForDay(
     .map((m) => {
       const sortedDays = m.days.slice().sort((x, y) => x - y)
       const defaultTimes =
-        isLateStartFirstDayWithoutConsent &&
-        isEarlyNoConsentStart &&
-        (m.id === "urine-output-bueam" || m.id === "urine-output-bumel")
-          ? ["18:00"]
-          : resolveTimes(
+        isTbiWithoutChemo && m.id.startsWith("granisetron-")
+          ? ["20:00"]
+          : isLateStartFirstDayWithoutConsent &&
+              isEarlyNoConsentStart &&
+              (m.id === "urine-output-bueam" || m.id === "urine-output-bumel")
+            ? ["18:00"]
+            : resolveTimes(
               m,
               anchors,
               firstStart,

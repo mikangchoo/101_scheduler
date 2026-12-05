@@ -181,6 +181,9 @@ function RegimenLineRow({
   } = line
 
   if (kind === "spacer") return <div className="h-3" aria-hidden="true" />
+  if (text && /^={3,}$/.test(text.trim())) {
+    return <hr className="my-2 border-0 border-t border-ocs-border" />
+  }
 
   const indentClass = indent === 2 ? "pl-8" : indent === 1 ? "pl-4" : ""
 
